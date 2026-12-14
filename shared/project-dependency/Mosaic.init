@@ -1,0 +1,28 @@
+# -*- mode: sh; sh-shell: bash; -*-
+# init files are bash script
+
+# Mosaic.init
+# --------------------------------------------------------------------------------
+# Put Mosaic's promoted Python package on PYTHONPATH, so a test in any role
+# begins with 'import Mosaic' and nothing more said. Eanpi is written in
+# Python, so Mosaic's Java half is left out.
+#
+# Installation notes:
+#   1. Clone Mosaic beside this project, and check out the branch to test
+#      against; a release branch pins Eanpi to a release.
+#   2. In Mosaic, build the Python namespace and promote it, so that
+#      Mosaic/consumer/Python/Mosaic/__init__.py exists.
+#   3. Here, link Mosaic's consumer directory, its work product and nothing
+#      else of it:
+#        > cd $REPO_HOME/shared/project-dependency
+#        > ln -s project/Mosaic/consumer Mosaic
+#      The link is not tracked; each clone makes its own.
+
+mosaic_dp="$REPO_HOME/shared/project-dependency/Mosaic"
+if [[ -f "$mosaic_dp/Python/Mosaic/__init__.py" ]]; then
+  PYTHONPATH="$mosaic_dp/Python${PYTHONPATH:+:$PYTHONPATH}"
+  export PYTHONPATH
+elif [[ "$ROLE" == "administrator" ]]; then
+  echo "Mosaic.init: no $mosaic_dp/Python/Mosaic; build and promote Mosaic"
+fi
+unset mosaic_dp
