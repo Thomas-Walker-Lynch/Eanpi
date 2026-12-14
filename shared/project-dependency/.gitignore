@@ -1,0 +1,10 @@
+# shared/project-dependency/.gitignore
+# Tracks the skeleton's parts. A dependency's link is not tracked: each
+# clone makes its own, following the notes beside its .init file.
+*
+!.gitignore
+!project
+!*.init
+!*.install
+!*.org
+!*.html
