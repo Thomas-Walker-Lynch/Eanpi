@@ -1,0 +1,214 @@
+# -*- mode: python; coding: utf-8; python-indent-offset: 2; indent-tabs-mode: nil -*-
+"""
+Control
+
+The control socket: its messages, the server's side, and the functions a
+client calls. Account-Tree imports this module and calls the client
+functions directly; the Eanpi command is a person's way to call them.
+
+The server listens on a Unix stream socket, by default
+/run/Eanpi/control.sock, in a directory owned by root with mode 0700, and
+accepts a connection from root alone, by SO_PEERCRED. Each message is one
+JSON object on one line, and each request has one reply. A reply has a
+status: ok, or for a transfer its outcome (done, refused or cancelled); or
+error, with error naming the errno or the reason, and message for a person.
+
+  version    the server's version
+  status     the mounts, the transfer running and the requests it holds, and
+             any recovery waiting
+  mount      store, target, owner [uid ,gid], uid_map and gid_map as lists of
+             [inside ,outside ,count], and work
+  unmount    target
+  transfer   id, operation, source (a mount point), item (a list of paths),
+             destination [mount point ,path], collision, and merge when
+             collision is merge; the reply comes when the transfer is over
+  cancel     id, of the transfer running
+  stop       end every mount and exit; refused while a transfer runs
+"""
+
+import os ,sys ,stat ,errno ,json ,socket ,struct ,threading
+
+FILEPA_SOCKET_DEFAULT = "/run/Eanpi/control.sock"
+SIZE_LINE_MAX = 16 * 1024 * 1024
+
+
+def reply__ok(**field):
+  return dict(status="ok" ,**field)
+
+def reply__error(error ,message):
+  return {"status": "error" ,"error": error ,"message": message}
+
+def errno__name(e):
+  return errno.errorcode.get(e.errno ,"EIO") if isinstance(e ,OSError) and e.errno else "EIO"
+
+
+# ----------------------------------------
+# the server's side
+
+def message__answer(server ,message):
+  """The reply to one message, as a dictionary."""
+  import Transfer
+  try:
+    command = message.get("command")
+    if command == "version":
+      return reply__ok(version=server.version())
+    if command == "status":
+      return reply__ok(**server.status())
+    if command == "mount":
+      list_recovery = server.mount__make(
+        message["store"] ,message["target"] ,message["owner"] ,message["uid_map"] ,message["gid_map"] ,message["work"]
+      )
+      return reply__ok(recovery=list_recovery)
+    if command == "unmount":
+      server.mount__end(message["target"])
+      return reply__ok()
+    if command == "transfer":
+      destination = message["destination"]
+      if not isinstance(destination ,list) or len(destination) != 2:
+        raise ValueError("destination is [mount point ,path]")
+      request = Transfer.Request(
+        message["id"] ,message["operation"] ,message["source"] ,message["item"]
+        ,destination[0] ,destination[1] ,message.get("collision" ,"refuse") ,message.get("merge" ,"skip")
+      )
+      return server.transfer(request).record()
+    if command == "cancel":
+      server.cancel(message["id"])
+      return reply__ok()
+    if command == "stop":
+      server.stop()
+      return reply__ok()
+    return reply__error("EINVAL" ,f"unknown command {command!r}")
+  except OSError as e:
+    return reply__error(errno__name(e) ,str(e))
+  except (KeyError ,ValueError ,TypeError ,IndexError ,AttributeError) as e:
+    return reply__error("EINVAL" ,f"malformed message: {type(e).__name__}: {e}")
+
+
+class ControlServer:
+
+  def __init__(self ,server ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+    self.server = server
+    self.filepa_socket = os.path.abspath(filepa_socket)
+    self.socket = None
+    self.list_thread = []
+    self.is__closed = False
+
+  def start(self):
+    directory = os.path.dirname(self.filepa_socket)
+    if not os.path.isdir(directory):
+      os.makedirs(directory ,mode=0o700 ,exist_ok=True)
+    st = os.stat(directory)
+    if st.st_uid != 0 or stat.S_IMODE(st.st_mode) != 0o700:
+      raise OSError(errno.EPERM ,f"the control socket's directory {directory} is to be root's with mode 0700")
+    if os.path.lexists(self.filepa_socket):
+      probe = socket.socket(socket.AF_UNIX ,socket.SOCK_STREAM)
+      try:
+        probe.connect(self.filepa_socket)
+        raise OSError(errno.EADDRINUSE ,f"a server is listening on {self.filepa_socket}")
+      except (ConnectionRefusedError ,FileNotFoundError):
+        os.unlink(self.filepa_socket)
+      finally:
+        probe.close()
+    self.socket = socket.socket(socket.AF_UNIX ,socket.SOCK_STREAM)
+    self.socket.bind(self.filepa_socket)
+    os.chmod(self.filepa_socket ,0o600)
+    self.socket.listen(16)
+    thread = threading.Thread(target=self.accept__loop ,name="Eanpi control" ,daemon=True)
+    thread.start()
+
+  def accept__loop(self):
+    while not self.is__closed:
+      try:
+        connection ,_ = self.socket.accept()
+      except OSError:
+        return
+      thread = threading.Thread(target=self.connection__serve ,args=(connection ,) ,daemon=True)
+      self.list_thread.append(thread)
+      thread.start()
+
+  def connection__serve(self ,connection):
+    try:
+      pid ,uid ,gid = struct.unpack("3i" ,connection.getsockopt(socket.SOL_SOCKET ,socket.SO_PEERCRED ,struct.calcsize("3i")))
+      if uid != 0:
+        connection.sendall((json.dumps(reply__error("EPERM" ,"the control socket accepts root alone")) + "\n").encode())
+        return
+      file = connection.makefile("rb")
+      for line in file:
+        if len(line) > SIZE_LINE_MAX: break
+        try:
+          message = json.loads(line)
+          if not isinstance(message ,dict): raise ValueError("a message is a JSON object")
+        except ValueError as e:
+          reply = reply__error("EINVAL" ,f"not a JSON object: {e}")
+        else:
+          reply = message__answer(self.server ,message)
+        connection.sendall((json.dumps(reply) + "\n").encode())
+    except OSError:
+      pass
+    finally:
+      connection.close()
+
+  def close(self):
+    """Stops listening, and gives each connection a moment to send its last
+    reply, such as the reply to stop."""
+    if self.is__closed: return
+    self.is__closed = True
+    if self.socket is not None:
+      try:
+        self.socket.shutdown(socket.SHUT_RDWR)
+      except OSError:
+        pass
+      self.socket.close()
+    try:
+      os.unlink(self.filepa_socket)
+    except OSError:
+      pass
+    for thread in self.list_thread:
+      if thread is not threading.current_thread(): thread.join(timeout=2)
+
+
+# ----------------------------------------
+# the client's side
+
+def request(message ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  """Sends one message and returns the reply. Raises OSError when no server answers."""
+  connection = socket.socket(socket.AF_UNIX ,socket.SOCK_STREAM)
+  try:
+    connection.connect(filepa_socket)
+    connection.sendall((json.dumps(message) + "\n").encode())
+    line = connection.makefile("rb").readline()
+  finally:
+    connection.close()
+  if not line:
+    raise OSError(errno.ECONNRESET ,"the server closed the connection without a reply")
+  return json.loads(line)
+
+def version(filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({"command": "version"} ,filepa_socket)
+
+def status(filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({"command": "status"} ,filepa_socket)
+
+def mount(store ,target ,owner ,uid_map ,gid_map ,work ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({
+    "command": "mount" ,"store": os.fsdecode(store) ,"target": os.fsdecode(target) ,"owner": list(owner)
+    ,"uid_map": [list(x) for x in uid_map] ,"gid_map": [list(x) for x in gid_map] ,"work": os.fsdecode(work)
+  } ,filepa_socket)
+
+def unmount(target ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({"command": "unmount" ,"target": os.fsdecode(target)} ,filepa_socket)
+
+def transfer(id ,operation ,source ,list_item ,destination ,path_destination ,collision="refuse" ,merge="skip" ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  message = {
+    "command": "transfer" ,"id": id ,"operation": operation ,"source": os.fsdecode(source)
+    ,"item": [os.fsdecode(i) for i in list_item] ,"destination": [os.fsdecode(destination) ,os.fsdecode(path_destination)]
+    ,"collision": collision
+  }
+  if collision == "merge": message["merge"] = merge
+  return request(message ,filepa_socket)
+
+def cancel(id ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({"command": "cancel" ,"id": id} ,filepa_socket)
+
+def stop(filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({"command": "stop"} ,filepa_socket)

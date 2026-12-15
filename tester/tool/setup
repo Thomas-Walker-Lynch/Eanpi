@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
 script_afp=$(realpath "${BASH_SOURCE[0]}")
 
+# The tests import Eanpi's modules as promoted, from consumer/Eanpi, so the
+# tester tests what was promoted. Mosaic is put on PYTHONPATH by
+# shared/project-dependency/Mosaic.init.
+PYTHONPATH="$REPO_HOME/consumer/Eanpi${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
