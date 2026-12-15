@@ -24,7 +24,7 @@
     <RT·article>
       <RT·title
         author="Thomas Walker Lynch"
-        date="2026-12-01"
+        date="2026-12-15"
         title="How to add a project dependency">
       </RT·title>
 
@@ -107,6 +107,13 @@
         fi
         unset python_dp
       </RT·code>
+
+      <p>
+        <RT·code>Mosaic.init</RT·code>, which also comes with the skeleton, is an example of another of the person's projects taken as a dependency. Such a link names the project's <RT·code>consumer/</RT·code> directory, its work product and nothing else of it, so the dependency is the release when its checkout is on a release branch; the init file knows where each part sits inside, <RT·code>Python/</RT·code> and <RT·code>Java/</RT·code>.
+      </p>
+      <p>
+        <RT·code>Java.init</RT·code> is a third example. Its link, <RT·code>jdk</RT·code>, names a JDK and carries no version, so moving to another JDK means pointing the link at it, with no change to the init file. One JDK beside the projects serves each project that links it.
+      </p>
 
       <h2>Write the installation notes</h2>
       <p>

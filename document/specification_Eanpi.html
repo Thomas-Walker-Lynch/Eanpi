@@ -95,7 +95,7 @@
         <li><RT·code>Control.py</RT·code> : The control socket's messages, with the server's side and the functions a client calls.</li>
       </ol>
       <p>
-        Every module follows the CLI rule: work functions return results and print and log nothing; the programs' command-line wrappers parse, call, report and log. The skeleton's example <RT·code>developer/authored/ExampleGreet.make</RT·code> is removed.
+        Every module follows the CLI rule: work functions return results and print and log nothing; the programs' command-line wrappers parse, call, report and log. The skeleton's example <RT·code>developer/authored/ExampleGreet.make</RT·code> is kept, as the subject of the skeleton's own test; see Test.
       </p>
 
       <h1>Mount</h1>
@@ -369,7 +369,10 @@
         Tests are written for Mosaic's Python version, which <RT·code>shared/project-dependency/Mosaic.init</RT·code> puts on <RT·code>PYTHONPATH</RT·code>. Read Mosaic's <RT·code>document/writing_test.html</RT·code>. A test is a function given one argument, <RT·code>io</RT·code>, that passes only when it returns exactly <RT·code>True</RT·code>, raises nothing, and leaves nothing on standard output or standard error. A test module is named for its unit and a number, <RT·code>Protocol_0.py</RT·code> holding the smoke tests, and ends by handing itself to <RT·code>Mosaic.Testbench.CLI</RT·code>.
       </p>
       <p>
-        The tester tests what was promoted. The tests are in <RT·code>tester/authored/</RT·code>, and import Eanpi's modules from <RT·code>consumer/Eanpi/</RT·code>, which <RT·code>tester/tool/setup</RT·code> puts on <RT·code>PYTHONPATH</RT·code>. <RT·code>tester/tool/test_all</RT·code>, modeled on Mosaic's, runs the modules in the order of <RT·code>tester/authored/list_test.txt</RT·code>, from the bottom up, so the first failure is nearest its fault.
+        The tester tests what was promoted. The tests are written for Mosaic's Python version, in <RT·code>tester/authored/Python/</RT·code>, and import Eanpi's modules from <RT·code>consumer/Eanpi/</RT·code>, which <RT·code>tester/tool/setup</RT·code> puts on <RT·code>PYTHONPATH</RT·code>. <RT·code>tester/tool/test_all</RT·code>, Harmony's, runs the tests of each language in the order of the <RT·code>list_test.txt</RT·code> beside them, from the bottom up, so the first failure is nearest its fault. Before a language's tests run, it checks that the language can run them: for Python, that Mosaic imports; for Java, that <RT·code>javac</RT·code>, <RT·code>java</RT·code> and <RT·code>Mosaic.jar</RT·code> are there.
+      </p>
+      <p>
+        The first test of each language is the skeleton's own, <RT·code>ExampleGreet_0</RT·code>, in <RT·code>tester/authored/Python/</RT·code> and <RT·code>tester/authored/Java/</RT·code>: Harmony's example, <RT·code>developer/authored/ExampleGreet.make</RT·code>, built by the <RT·code>make</RT·code> build component and promoted, runs, and what it prints is checked. When it fails, the fault is in the skeleton, the tools or the Mosaic link, not in Eanpi. Eanpi has no Java of its own; the Java test is the skeleton's.
       </p>
       <h2>Without a mount</h2>
       <p>
@@ -389,7 +392,7 @@
         Injected failures and pauses are given to the work functions as arguments, such as a function called after each journal record; they are not reachable from the control socket. A crash is injected as <RT·code>Transfer·Recovery.Crash</RT·code>, which stops the transfer with no undo, as a power cut would.
       </p>
       <p>
-        These tests run under any account, the stores owned by that account, except <RT·code>Transfer·Plan_1.py</RT·code> and the move between two file systems in <RT·code>Transfer_0.py</RT·code>, which need root, and fail, logging why, without it. Helpers the tests share are in <RT·code>tester/authored/Fixture.py</RT·code>, which is not a test.
+        These tests run under any account, the stores owned by that account, except <RT·code>Transfer·Plan_1.py</RT·code> and the move between two file systems in <RT·code>Transfer_0.py</RT·code>, which need root, and fail, logging why, without it. Helpers the tests share are in <RT·code>tester/authored/Python/Fixture.py</RT·code>, which is not a test.
       </p>
       <h2>With a mount</h2>
       <p>
@@ -409,6 +412,11 @@
       </p>
       <p>
         The pass is built and tested in a clone of Eanpi, the mount tests included where the machine allows, and the report with it says which tests ran, which passed, and what of this document is not yet built.
+      </p>
+
+      <h1>Pass 2</h1>
+      <p>
+        Pass 2 goes on Harmony v3.5.4, brought in by <RT·code>skeleton_update</RT·code>, which puts back <RT·code>ExampleGreet.make</RT·code>, which pass 1 removed, and adds the skeleton's own tests and the test lists for each language. The pass moves Eanpi's tests into <RT·code>tester/authored/Python/</RT·code>, lists them after <RT·code>ExampleGreet_0</RT·code> in <RT·code>tester/authored/Python/list_test.txt</RT·code>, and removes <RT·code>tester/authored/list_test.txt</RT·code>; takes Harmony's <RT·code>tester/tool/test_all</RT·code>, a seed file that <RT·code>skeleton_update</RT·code> keeps; takes Mosaic's updated <RT·code>document/introduction_Mosaic.html</RT·code>; and sets the pass mark to <RT·code>PASS = 2</RT·code>.
       </p>
 
       <h1>Decision made in this specification</h1>

@@ -24,7 +24,7 @@
     <RT·article>
       <RT·title 
         author="RT" 
-        date="2026-12-02" 
+        date="2026-12-15" 
         title="Updating a project from the skeleton">
       </RT·title>
 
@@ -44,7 +44,18 @@
 
       <h1>What the skeleton is</h1>
       <p>
-        The skeleton is the set of files in Harmony's last commit, as <RT·code>new-project</RT·code> takes it, less what a project has of its own: <RT·code>README.md</RT·code>, <RT·code>LICENSE</RT·code>, the Opus file <RT·code>0pus_Harmony</RT·code>, and the example <RT·code>developer/authored/ExampleGreet.make/</RT·code>. A fix to the skeleton is therefore made in Harmony and committed there first: a change not committed in Harmony is not part of the skeleton.
+        The skeleton is the set of files in Harmony's last commit, as <RT·code>new-project</RT·code> takes it, less what a project has of its own: <RT·code>README.md</RT·code>, <RT·code>LICENSE</RT·code> and the Opus file <RT·code>0pus_Harmony</RT·code>. A fix to the skeleton is therefore made in Harmony and committed there first: a change not committed in Harmony is not part of the skeleton.
+      </p>
+      <p>
+        Each file of the skeleton is carried into a project in one of three ways:
+      </p>
+      <ol>
+        <li><RT·term>Skeleton</RT·term> files are the same in every project, and an update replaces the project's copy with Harmony's. The example <RT·code>developer/authored/ExampleGreet.make/</RT·code> and its tests, <RT·code>tester/authored/Java/ExampleGreet_0.java</RT·code> and <RT·code>tester/authored/Python/ExampleGreet_0.py</RT·code>, are skeleton files: they are the skeleton's own test, which a fresh clone runs first, so that a failure there is known not to be in the project.</li>
+        <li><RT·term>Merged</RT·term> files keep the project's own lines beside Harmony's: <RT·code>.gitignore</RT·code> and <RT·code>shared/tool/version</RT·code>.</li>
+        <li><RT·term>Seed</RT·term> files are given to a new project to start from, and the project then makes them its own: the role setup hooks <RT·code>administrator/tool/setup</RT·code>, <RT·code>developer/tool/setup</RT·code> and <RT·code>tester/tool/setup</RT·code>, <RT·code>developer/tool/build_component/project.mk</RT·code>, <RT·code>tester/tool/test_all</RT·code>, and the test lists <RT·code>tester/authored/Java/list_test.txt</RT·code> and <RT·code>tester/authored/Python/list_test.txt</RT·code>. An update adds a seed file the project lacks, and never replaces one. A change Harmony makes to a seed file is carried by hand, where the project wants it; <RT·code>skeleton_diff</RT·code> lists the seed files that differ.</li>
+      </ol>
+      <p>
+        The kinds are set in <RT·code>skeleton_update</RT·code>, in <RT·code>SKELETON_SKIP_FILE</RT·code>, <RT·code>MERGED_FILE</RT·code> and <RT·code>SEED_FILE</RT·code>, and <RT·code>skeleton_diff</RT·code> reads them from there, so the two tools agree.
       </p>
       <p>
         A file in one of these trees that is not a skeleton file belongs to the project, and stays where it is: <RT·code>administrator/authored/</RT·code>, <RT·code>administrator/document/</RT·code>, <RT·code>developer/authored/</RT·code>, <RT·code>developer/document/</RT·code>, <RT·code>developer/experiment/</RT·code>, <RT·code>document/</RT·code>, <RT·code>shared/authored/</RT·code>, <RT·code>tester/authored/</RT·code> and <RT·code>tester/document/</RT·code>. Harmony's own documents in these trees, such as <RT·code>document/introduction_Harmony.html</RT·code>, are skeleton files: an update replaces the project's copies with Harmony's, so a project's documents about Harmony stay current with it.
@@ -55,14 +66,15 @@
         > skeleton_diff ~/project/Harmony ~/project/Jizo
       </RT·code>
       <p>
-        It compares the files git sees in each checkout, those tracked and those untracked that no <RT·code>.gitignore</RT·code> excludes, leaving out <RT·code>scratchpad</RT·code>, <RT·code>consumer</RT·code> and <RT·code>authored</RT·code> directories, which are never skeleton. Given <RT·code>all_files</RT·code> first, it compares every file on disk instead. It reports in five sections:
+        It compares the files git sees in each checkout, those tracked and those untracked that no <RT·code>.gitignore</RT·code> excludes, leaving out <RT·code>scratchpad</RT·code> and <RT·code>consumer</RT·code> directories, which are never skeleton, and <RT·code>README.md</RT·code> and <RT·code>LICENSE</RT·code>, which are the project's. A file in an <RT·code>authored</RT·code> directory is compared only where Harmony has it, as ExampleGreet; the project's own authored files are not listed. Given <RT·code>all_files</RT·code> first, it compares every file on disk instead. It reports in six sections:
       </p>
       <ol>
         <li>The Opus file: present, and named <RT·code>0pus_&lt;project&gt;</RT·code>.</li>
-        <li>Skeleton files the project is missing.</li>
-        <li>Skeleton files whose content differs, grouped by which copy was modified last: Harmony's, the project's, or neither. Harmony newer usually means a fix not yet carried over; project newer, a change made in the project that perhaps belongs in Harmony.</li>
+        <li>Skeleton and seed files the project is missing.</li>
+        <li>Skeleton files whose content differs, grouped by which copy was modified last: Harmony's, the project's, or neither. Harmony newer usually means a fix not yet carried over; project newer, a change made in the project that perhaps belongs in Harmony. A merged file is listed when <RT·code>skeleton_update</RT·code> would change it.</li>
         <li>Files that differ in their permissions alone.</li>
-        <li>The project's own files, outside the skeleton, for information.</li>
+        <li>Seed files that differ from Harmony's, for information.</li>
+        <li>The project's own files, outside the skeleton and the authored directories, for information.</li>
       </ol>
       <p>
         The count of issues at the end covers the first four sections. A project newer than Harmony is worth reading before updating: a fix made in the project is lost when the update replaces the file, unless it is first made in Harmony, or the project keeps its own version, as below.
@@ -81,7 +93,7 @@
         <li>Run <RT·code>skeleton_update preview run</RT·code> again: it reports nothing left to do.</li>
       </ol>
       <p>
-        Skeleton files are copied in from Harmony, replacing the project's copies, and an Opus file, <RT·code>0pus_&lt;project&gt;</RT·code>, is made when the project has none. Two are merged instead, the project's own lines kept beside Harmony's: <RT·code>.gitignore</RT·code> and <RT·code>shared/tool/version</RT·code>. Compiled Python caches are deleted, and directories left empty are removed. Files the project's <RT·code>.gitignore</RT·code> ignores, such as a local Python build, are left where they are, and listed at the end of the log.
+        Skeleton files are copied in from Harmony, replacing the project's copies, and an Opus file, <RT·code>0pus_&lt;project&gt;</RT·code>, is made when the project has none. Two are merged instead, the project's own lines kept beside Harmony's: <RT·code>.gitignore</RT·code> and <RT·code>shared/tool/version</RT·code>. Seed files are added when missing, and otherwise kept. Compiled Python caches are deleted, and directories left empty are removed. Files the project's <RT·code>.gitignore</RT·code> ignores, such as a local Python build, are left where they are, and listed at the end of the log.
       </p>
 
       <h2>A project that differs from the skeleton</h2>

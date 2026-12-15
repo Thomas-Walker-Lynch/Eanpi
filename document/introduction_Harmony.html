@@ -24,7 +24,7 @@
     <RT·article>
       <RT·title
         author="Thomas Walker Lynch"
-        date="2026-12-10"
+        date="2026-12-15"
         title="Introduction to Harmony">
       </RT·title>
 
@@ -60,7 +60,7 @@
         <li>Copies the files of Harmony's last commit, leaving out Harmony's git history, untracked files, and uncommitted changes.</li>
         <li>Renames <RT·code>0pus_Harmony</RT·code> to <RT·code>0pus_&lt;name&gt;</RT·code>.</li>
         <li>Adds a line for the new project to <RT·code>shared/tool/version</RT·code>.</li>
-        <li>Initializes a git repository on the <RT·code>core-developer_branch</RT·code> branch, and commits the copied skeleton.</li>
+        <li>Initializes a git repository on the <RT·code>branch_core-developer</RT·code> branch, and commits the copied skeleton.</li>
         <li>Adds any remote repositories given as <RT·code>-remote &lt;url&gt;</RT·code>.</li>
       </ol>
       <p>
@@ -123,6 +123,9 @@
       <p>
         The tester holds the formal tests, including regression suites, and runs them against the work product in <RT·code>consumer/</RT·code>. A developer may keep informal tests in <RT·code>developer/experiment</RT·code>. A test that is to be kept is moved to <RT·code>tester/</RT·code>, which keeps writing code and validating it apart.
       </p>
+      <p>
+        Tests are written for Mosaic, the test bench, a project dependency, and kept by language, in <RT·code>tester/authored/Java/</RT·code> and <RT·code>tester/authored/Python/</RT·code>, each with a <RT·code>list_test.txt</RT·code> giving the order they run in. <RT·code>test_all run</RT·code> runs them, and first checks that each language can: that Mosaic imports, and that <RT·code>javac</RT·code>, <RT·code>java</RT·code> and <RT·code>Mosaic.jar</RT·code> are there. The first test of each language is the skeleton's own, <RT·code>ExampleGreet_0</RT·code>: it runs <RT·code>hello</RT·code>, Harmony's example program, built from <RT·code>developer/authored/ExampleGreet.make/</RT·code>, and checks what it prints. It needs nothing of the project, so when it fails, the fault is in the skeleton, the tools or the Mosaic link, not in the project.
+      </p>
 
       <h2>Consumer</h2>
       <p>
@@ -161,13 +164,27 @@
       <p>
         The developer documents any project-specific build steps in <RT·code>developer/document/build.html</RT·code>. A fresh clone also lacks the project's dependencies, which each team member installs as described beside each dependency in <RT·code>shared/project-dependency</RT·code>.
       </p>
+      <p>
+        With Mosaic linked, as <RT·code>shared/project-dependency/Mosaic.init</RT·code> says, and a JDK linked, as <RT·code>shared/project-dependency/Java.org</RT·code> says, a fresh clone checks itself before anything of the project is trusted:
+      </p>
+      <RT·code>
+        > ./setup developer
+        > build "*"
+        > promote write
+        > exit
+        > ./setup tester
+        > test_all run
+      </RT·code>
+      <p>
+        <RT·code>ExampleGreet_0</RT·code> passing in each language shows the skeleton works on the machine. When a language cannot run, <RT·code>test_all</RT·code> says why. The most common cause is a role shell started before a link was made: the <RT·code>.init</RT·code> files are read when a role is taken on, so leave the shell and take the role on again.
+      </p>
 
       <h1>Project dependencies</h1>
       <p>
         Harmony is language agnostic. When a project uses C, Python, NodeJS, Java, or other software it did not author, the administrator installs that software as a sibling directory of the project and links it in under <RT·code>shared/project-dependency</RT·code>, with an <RT·code>.init</RT·code> file that every role's setup sources to put the dependency into the environment. Installation notes for each dependency sit beside its <RT·code>.init</RT·code> file, so that each team member can repeat the installation after cloning. The link itself is not tracked: it names a directory that is there only where the dependency was installed, so each clone makes its own, as the notes say.
       </p>
       <p>
-        The directory comes with a <RT·code>project</RT·code> link to the directory holding the project and its siblings, through which dependencies are linked, and with Python as an example dependency. The steps are given in <RT·code>administrator/document/how-to_add-project-dependency.html</RT·code>.
+        The directory comes with a <RT·code>project</RT·code> link to the directory holding the project and its siblings, through which dependencies are linked, with Python as an example dependency, with Java, for the Java half of the skeleton's test, and with Mosaic, the test bench, whose link names Mosaic's <RT·code>consumer/</RT·code> directory. The steps are given in <RT·code>administrator/document/how-to_add-project-dependency.html</RT·code>.
       </p>
 
       <h1>Directory names</h1>
@@ -233,7 +250,7 @@
 
       <h1>Workflow and releases</h1>
       <p>
-        The project moves forward through a cycle: the developer promotes a candidate, the tester tests it and files issues, and the developer fixes them and promotes again. The <RT·code>core-developer_branch</RT·code> is the branch the core development team works on. When the product manager judges the work product reliable and complete enough, the administrator makes a <RT·term>project release</RT·term> on a branch named <RT·code>release_v&lt;major&gt;</RT·code>, and tags it.
+        The project moves forward through a cycle: the developer promotes a candidate, the tester tests it and files issues, and the developer fixes them and promotes again. The <RT·code>branch_core-developer</RT·code> is the branch the core development team works on. When the product manager judges the work product reliable and complete enough, the administrator makes a <RT·term>project release</RT·term> on a branch named <RT·code>release_v&lt;major&gt;</RT·code>, and tags it.
       </p>
       <p>
         These documents give the details:
