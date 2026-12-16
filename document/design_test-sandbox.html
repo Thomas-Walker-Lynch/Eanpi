@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>Eanpi test sandbox</title>
+    <script>
+      {
+        let dirpr_library = null;
+        try{ dirpr_library = localStorage.getItem("RT.dirpr_library"); }catch(e){}
+        window.RT = window.RT || {};
+        RT.dirpr_library = RT.dirpr_library || dirpr_library || "https://style.ReasoningTechnology.com/Manuscript";
+        document.write('<script src="' + RT.dirpr_library + '/Core/RT-Manuscript_make.js"><\/script>');
+      }
+    </script>
+    <script>
+      window.RT.theme_preference('inverse_wheat');
+      window.RT.load('Layout/paginate');
+      window.RT.load('Layout/article_tech_ref');
+      window.RT.load('Element/theme_selector');
+    </script>
+  </head>
+  <body>
+    <RT·theme-selector></RT·theme-selector>
+    <RT·article>
+      <RT·title
+        author="Thomas Walker Lynch"
+        date="2026-12-15"
+        title="Eanpi test sandbox">
+      </RT·title>
+
+      <RT·TOC level="1"></RT·TOC>
+
+      <RT·section id="sec-purpose">
+        <RT·name>Purpose</RT·name>
+        <p>
+          Eanpi's tests are run by the tester under an account without root's rights. Pass 1's tests asked for root in fourteen test functions, and under the developer account those were counted as failures. This document says how the tests are to run without root: most of the privileged work is faked, through test arguments on the functions under test, and the part that cannot be faked, the kernel's side of FUSE, is reached through a Man-In-Grey gate whose instruction language does that work in the test directory and nothing more.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-term">
+        <RT·name>Term</RT·name>
+        <RT·dictionary>
+          <RT·entry><RT·term>sandbox</RT·term> The directory <RT·code>tester/scratchpad/sandbox/</RT·code> of a project checkout belonging to an account the gate's constraints allow. Every mount the gate makes is in it, and every file a stand-in touches is beneath it.</RT·entry>
+          <RT·entry><RT·term>test argument</RT·term> A parameter of a function under test that defaults to the production behaviour, and through which a test gives a stand-in for something the function would otherwise read from, or do to, the system.</RT·entry>
+          <RT·entry><RT·term>temporary account</RT·term> An account the gate makes for a test, with a name and uid the interpreter chooses, no home, no login shell, and a locked password. It lives until the test clears the sandbox, and at most a day.</RT·entry>
+          <RT·entry><RT·term>stand-in</RT·term> A process running under a temporary account, started by the interpreter from a program installed with the gate. It does file operations beneath the sandbox on the test's request, so the test sees the mount as another user would.</RT·entry>
+          <RT·entry><RT·term>gate invoking account</RT·term> As in Man-In-Grey: the account whose real uid the gate finds when it starts. Here, the account the tests run under.</RT·entry>
+        </RT·dictionary>
+      </RT·section>
+
+      <RT·section id="sec-fake-first">
+        <RT·name>Fake first</RT·name>
+        <p>
+          An RT test keeps to the test directory, and fakes what the system would supply, through a mockup or a test argument. What a test of a decision checks is the decision, so the decision's inputs can be given; the system call that would produce them is not under test.
+        </p>
+        <ol>
+          <li>
+            <RT·code>Transfer·Plan_1</RT·code> checks four refusals: ownership, mount point, immutable, and space. The plan reads each entry through <RT·code>tree__walk</RT·code>, from <RT·code>fstatat</RT·code> and <RT·code>statx</RT·code>, and free space from <RT·code>fstatvfs</RT·code>. The planner gets a test argument, <RT·code>observe</RT·code>, an object with <RT·code>stat</RT·code>, <RT·code>statx</RT·code> and <RT·code>statvfs</RT·code> functions, defaulting to the real calls. The test gives one that returns the real values except where it changes them: another owner for one entry, another mount id for a directory, the immutable or append-only attribute for a file, a small number of free blocks. No file is given to another account, nothing is mounted, and no inode flag is set.
+          </li>
+          <li>
+            <RT·code>Transfer_0</RT·code>'s <RT·code>test_cross_filesystem_0</RT·code> checks the copy path: <RT·code>FICLONE</RT·code>, then <RT·code>copy_file_range</RT·code> with <RT·code>SEEK_DATA</RT·code> and <RT·code>SEEK_HOLE</RT·code>, extended attributes and modes carried over, the source removed after commit. The plan chooses between a rename and a copy, setting <RT·code>is__same_filesystem</RT·code> by comparing the two stores' mount ids. The planner gets a test argument, <RT·code>is__same_filesystem</RT·code>, defaulting to that comparison, so the test takes the copy path between two directories of the scratchpad. The copy itself is real.
+          </li>
+          <li>
+            The control socket accepts a connection from root alone, by <RT·code>SO_PEERCRED</RT·code>, in a directory owned by root, mode 0700. The server gets a test argument naming the uid it takes as its administrator, defaulting to 0, used in both checks; a test passes its own euid.
+          </li>
+        </ol>
+        <p>
+          With these, every test but the Mount tests runs under any account. Faking is not lost precision here: which errno a refusal carries, and which path the transfer takes, are the plan's and the transfer's own logic.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-what-is-not-faked">
+        <RT·name>What is not faked</RT·name>
+        <p>
+          The Mount tests check the kernel's side of FUSE: the version the kernel negotiates, the requests it sends and the order it sends them in, what <RT·code>default_permissions</RT·code> lets through before a request reaches the server, how an <RT·code>INTERRUPT</RT·code> arrives for a held request, what a caller sees when the server dies, and that <RT·code>nosuid</RT·code> holds. <RT·code>Protocol_0</RT·code> already checks Eanpi against a fake kernel, but that fake says what the kernel was believed to do. The real mount is where the belief is checked: pass 1's fake held that a request held when the server died fails with <RT·code>ENOTCONN</RT·code>, and the real mount showed <RT·code>ECONNABORTED</RT·code>. So the Mount tests stay real.
+        </p>
+        <p>
+          They need three things an account without root's rights does not have:
+        </p>
+        <ol>
+          <li>a FUSE mount, which takes <RT·code>CAP_SYS_ADMIN</RT·code> to make and to end;</li>
+          <li>processes under other uids, with chosen supplementary groups, that touch the mount as another user would;</li>
+          <li>the power to signal those processes, to kill one with a request held and to interrupt another.</li>
+        </ol>
+        <p>
+          The server itself needs no privilege. It is given the <RT·code>/dev/fuse</RT·code> descriptor of a mount already made, runs under the tester's account, and serves stores the tester owns; the presentation of other owners is its id maps' work.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-the-eanpi-test-instruction-language">
+        <RT·name>The Eanpi_Test instruction language</RT·name>
+        <p>
+          Following Man-In-Grey, each instruction is a request at the level of the work, not a primitive. No instruction takes a path outside the sandbox, a file system type, a mount option, an account name of the composer's choosing, a uid, or a program to run. Where an instruction makes something, the interpreter chooses its name, so the name needs no guard.
+        </p>
+        <RT·dictionary>
+          <RT·entry><RT·term>sandbox__mount</RT·term> No arguments. The interpreter makes the directory <RT·code>mount_&lt;k&gt;</RT·code> in the sandbox, with the next free <RT·code>k</RT·code>, owned by the gate invoking account, mode 0755; opens <RT·code>/dev/fuse</RT·code>; and mounts a FUSE file system there with source <RT·code>eanpi_test</RT·code>, type <RT·code>fuse.eanpi</RT·code>, flags <RT·code>MS_NOSUID | MS_NODEV</RT·code>, and options <RT·code>rootmode=40000,user_id=&lt;uid&gt;,group_id=&lt;gid&gt;,allow_other,default_permissions</RT·code>, where uid and gid are the gate invoking account's. These are Eanpi's own options, with the invoking account in place of root. The result is a record of the mount point's path and the <RT·code>/dev/fuse</RT·code> descriptor.</RT·entry>
+          <RT·entry><RT·term>sandbox__unmount</RT·term> One argument, a mount point path. The guard approves it only when it names a mount this gate made for this account: a mount of source <RT·code>eanpi_test</RT·code>, directly in the account's sandbox, whose <RT·code>user_id</RT·code> is the account's uid, as <RT·code>/proc/self/mountinfo</RT·code> gives them. The interpreter checks the same again, ends the mount lazily (<RT·code>MNT_DETACH</RT·code>), as Eanpi's own end does, and removes the empty mount point.</RT·entry>
+          <RT·entry><RT·term>account__make</RT·term> One argument: either nothing, or the name of a temporary account of this gate invoking account whose group the new account is to join as a supplementary group. The interpreter chooses the name, <RT·code>eanpi_test_&lt;invoking uid&gt;_&lt;k&gt;</RT·code>, and a free uid from the constraints' range, and makes the account and its own group with that number: no home, shell <RT·code>/usr/bin/nologin</RT·code>, password locked, expiry date the next day. The result is a record of the name, uid and gid.</RT·entry>
+          <RT·entry><RT·term>account__stand_in</RT·term> One argument, the name of a temporary account of this gate invoking account. The interpreter opens the sandbox directory, makes a socket pair, and starts the stand-in program with the directory and one end of the pair, after setting the temporary account's groups, gid and uid, umask 022, and no other descriptor open. The result is the other end of the pair.</RT·entry>
+          <RT·entry><RT·term>sandbox__clear</RT·term> No arguments. The interpreter kills every process of this gate invoking account's temporary accounts, ends every mount of this account's sandbox as <RT·code>sandbox__unmount</RT·code> would, deletes the temporary accounts and their groups, and removes the empty mount points. The tests run it first and last, and a person runs it after a test that died.</RT·entry>
+        </RT·dictionary>
+        <p>
+          Every instruction first deletes this gate invoking account's temporary accounts that are more than a day old, after killing their processes. A temporary account therefore cannot outlive the next use of the gate by more than a day, whatever happened to the test that made it, and its expiry date and locked password mean no one logs in to it meanwhile.
+        </p>
+
+        <RT·section id="sec-the-stand-in">
+          <RT·name>The stand-in</RT·name>
+          <p>
+            The stand-in is a fixed program, installed with the gate, owned by root, and run under a temporary account. It reads requests from its socket, one CBOR map each, and answers each with a CBOR map. It resolves every path given it with <RT·code>openat2</RT·code> from the sandbox directory it was started with, under <RT·code>RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS</RT·code>, so no path leaves the sandbox, through <RT·code>..</RT·code> or a link. Its requests are the operations the Mount tests make as another user:
+          </p>
+          <ol>
+            <li><RT·code>stat</RT·code>, <RT·code>listdir</RT·code>, <RT·code>read</RT·code>, <RT·code>write</RT·code> (create or truncate), <RT·code>mkdir</RT·code>, <RT·code>unlink</RT·code>, <RT·code>rename</RT·code>, and <RT·code>execute</RT·code> of a file beneath the sandbox (for the <RT·code>nosuid</RT·code> check);</li>
+            <li><RT·code>start</RT·code>: the same operations, done in a worker process the stand-in forks, so the request can be held by the server while the test goes on; with a handler for <RT·code>SIGUSR1</RT·code> that interrupts the call when asked;</li>
+            <li><RT·code>signal</RT·code>: <RT·code>SIGKILL</RT·code> or <RT·code>SIGUSR1</RT·code> to one of its own workers; and <RT·code>wait</RT·code> for one.</li>
+          </ol>
+          <p>
+            An answer gives the result, or the errno by name, as the Mount tests compare them now. When its socket closes, the stand-in kills its workers and exits. It signals only its own workers, which run under its own uid, so it needs no privilege for that.
+          </p>
+        </RT·section>
+
+        <RT·section id="sec-constraints">
+          <RT·name>Constraints</RT·name>
+          <p>
+            The constraint predicates at the top of <RT·code>Eanpi_Test·Guard.py</RT·code> are written by the administrator who installs the gate, as Man-In-Grey's install-gate puts them there. A first installation gets predicates that refuse every account.
+          </p>
+          <ol>
+            <li><RT·code>is__allowed_account(user_name)</RT·code>: the accounts that may run Eanpi's tests through the gate.</li>
+            <li><RT·code>dirp__sandbox(user_name)</RT·code>: that account's sandbox, an absolute path, such as <RT·code>/home/Thomas·developer/project/Eanpi/tester/scratchpad/sandbox</RT·code>.</li>
+            <li><RT·code>uid_range__temporary()</RT·code>: the range of uids and gids temporary accounts are made with, which no other account or group is to use.</li>
+            <li><RT·code>count_max__account()</RT·code> and <RT·code>count_max__mount()</RT·code>: how many temporary accounts and mounts one account can have at once.</li>
+          </ol>
+        </RT·section>
+
+        <RT·section id="sec-checks-at-the-moment-of-acting">
+          <RT·name>Checks at the moment of acting</RT·name>
+          <p>
+            The guard checks the journal against the constraints; the interpreter checks again, against the system as it is when it acts, as a journal can be approved and the system then change.
+          </p>
+          <ol>
+            <li>The sandbox and each directory above it are owned by the gate invoking account or root, and writable by no other account, Man-In-Grey's trusted owner check. The interpreter opens the sandbox once, with <RT·code>O_DIRECTORY | O_NOFOLLOW</RT·code> along the path, and works from that descriptor, so a link put in place after the check is not followed.</li>
+            <li>A mount point is made with <RT·code>mkdirat</RT·code> in the sandbox descriptor and opened with <RT·code>O_PATH | O_NOFOLLOW</RT·code>, and the mount is placed on that descriptor through the new mount interface, <RT·code>fsopen</RT·code>, <RT·code>fsconfig</RT·code>, <RT·code>fsmount</RT·code> and <RT·code>move_mount</RT·code>, so it lands on the directory checked and nowhere else.</li>
+            <li>A uid chosen for a temporary account is checked unused, in <RT·code>/etc/passwd</RT·code> and <RT·code>/etc/group</RT·code>, and outside the range of no account; the counts are checked again.</li>
+            <li>The ownership checks are never skipped, even where they could be got around by other means.</li>
+          </ol>
+        </RT·section>
+      </RT·section>
+
+      <RT·section id="sec-eanpi-s-side">
+        <RT·name>Eanpi's side</RT·name>
+        <ol>
+          <li><RT·code>Mount.make</RT·code> gets a test argument, <RT·code>fd_fuse</RT·code>: the descriptor of a FUSE mount already made at the target. Given it, the mount is not made again. <RT·code>Mount.end</RT·code> gets one, <RT·code>unmount</RT·code>, a function that ends the mount, defaulting to <RT·code>umount2</RT·code>.</li>
+          <li><RT·code>Server</RT·code> takes the two as test arguments too, and passes them down, so <RT·code>mount__make</RT·code> and <RT·code>mount__end</RT·code> on the control socket work the same way in a test as in service.</li>
+          <li><RT·code>Fixture</RT·code> gets the gate's client: functions that compose each instruction through Man-In-Grey's journal interface, give the journal to the gate with <RT·code>Man_In_Grey.admit</RT·code>, and decode the result; and a <RT·code>StandIn</RT·code> class over a stand-in's socket. <RT·code>child__run</RT·code>, which forks and calls <RT·code>setuid</RT·code>, is replaced by stand-in requests.</li>
+          <li><RT·code>Fixture.mount__problem</RT·code> no longer asks for root. It says the Mount tests cannot run when the gate is not installed, when its constraints refuse the account, or when <RT·code>/dev/fuse</RT·code> is missing, and names which.</li>
+          <li>Eanpi takes Man-In-Grey as a project dependency, linked to its <RT·code>consumer/</RT·code> directory, with a <RT·code>Man-In-Grey.init</RT·code> that puts its Python on <RT·code>PYTHONPATH</RT·code>, and builds its gate, <RT·code>Man_In_Grey__Gate·Eanpi_Test</RT·code>, by including <RT·code>Man_In_Grey__Gate.mk</RT·code>. The language's files, <RT·code>Eanpi_Test·Language.py</RT·code>, <RT·code>Eanpi_Test·Guard.py</RT·code>, <RT·code>Eanpi_Test·GuardCheck.py</RT·code>, <RT·code>Eanpi_Test·Interpreter.py</RT·code>, <RT·code>Eanpi_Test·LibraryInstruction.py</RT·code> and <RT·code>Eanpi_Test·StandIn.py</RT·code>, live in Eanpi's tester side, as they serve only the tests.</li>
+        </ol>
+      </RT·section>
+
+      <RT·section id="sec-open-item">
+        <RT·name>Open item</RT·name>
+        <ol>
+          <li><RT·code>install-gate</RT·code> installs a gate named from Man-In-Grey's own <RT·code>Man_In_Grey__Gate/</RT·code>, beside the <RT·code>Man_In_Grey/</RT·code> it copies. A gate built in another project has no way in. Proposed for Man-In-Grey: <RT·code>install-gate install &lt;gate&gt; from &lt;directory&gt; ...</RT·code>, where the directory holds the gate and its language's Python files, checked by the same root-chain rules.</li>
+          <li>The gate is owned by root in Man-In-Grey v1.0. What it needs is <RT·code>CAP_SYS_ADMIN</RT·code> for mounts, <RT·code>CAP_SETUID</RT·code> and <RT·code>CAP_SETGID</RT·code> for the stand-in, <RT·code>CAP_KILL</RT·code> for clearing, and the right to change the account files. It is a candidate for the per-language capabilities on Man-In-Grey's road map.</li>
+          <li>Accounts are made and deleted with <RT·code>useradd</RT·code>, <RT·code>groupadd</RT·code>, <RT·code>usermod</RT·code>, <RT·code>userdel</RT·code> and <RT·code>groupdel</RT·code>, run by the interpreter with fixed argument lists, so the files' locking and the shadow file are theirs to handle.</li>
+        </ol>
+      </RT·section>
+
+      <RT·section id="sec-order-of-work">
+        <RT·name>Order of work</RT·name>
+        <ol>
+          <li>Eanpi pass 3: the test arguments of Fake first, with <RT·code>Transfer·Plan_1</RT·code> and <RT·code>Transfer_0</RT·code> using them. After it, every test but the Mount tests passes under the developer account, and the Mount tests report that the gate is not installed.</li>
+          <li>Man-In-Grey pass: <RT·code>install-gate</RT·code> taking a gate from another project.</li>
+          <li>Eanpi pass 4: the <RT·code>Eanpi_Test</RT·code> language, its gate and stand-in, the test arguments of Eanpi's side, and the Mount tests moved to the gate's client.</li>
+          <li>The administrator installs the gate once, with constraints naming the developer account and its sandbox.</li>
+        </ol>
+      </RT·section>
+    </RT·article>
+  </body>
+</html>
