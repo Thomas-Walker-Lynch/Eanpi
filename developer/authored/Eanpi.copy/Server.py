@@ -23,12 +23,13 @@ The work functions print and log nothing. A program that wants a log line
 for each mount, unmount and transfer gives the Server an out function.
 """
 
-import os ,sys ,errno ,threading ,selectors ,queue ,resource
+import os ,sys ,errno ,threading ,selectors ,queue ,resource ,importlib
 
 import Protocol as P
 import Operation
 import Hold
 import Mount
+import Kernel
 import Version
 
 sys.setrecursionlimit(max(sys.getrecursionlimit() ,20000))
@@ -41,8 +42,11 @@ def silent(*argument):
 
 class Server:
 
-  def __init__(self ,out=silent):
+  def __init__(self ,out=silent ,fuse=None):
+    """fuse, a test argument, makes and ends the kernel's side of each mount;
+    Mount.FUSE, the system calls, when None."""
     self.out = out
+    self.fuse = fuse if fuse is not None else Mount.FUSE
     self.list_mount = []
     self.hold = Hold.Hold()
     self.lock_transfer = threading.Lock()
@@ -54,6 +58,7 @@ class Server:
     self.is__stopping = False
     self.transfer_running = None     # {"id": ... ,"cancel": threading.Event() ,"list_mount": [...]}
     self.list_recovery_pending = []  # (store of the journal's mount ,transfer id ,stores needed)
+    self.hook_recovery = None        # a test argument: given to each recovery as its hook
     self.control = None
     os.umask(0)
 
@@ -226,9 +231,11 @@ class Server:
   # ----------------------------------------
   # control operations
 
-  def mount__make(self ,store ,target ,owner ,uid_map ,gid_map ,work ,channel=None):
-    """Makes a mount and serves it. Any transfer its work directory's journal
-    records is recovered before it is served."""
+  def mount__make(self ,store ,target ,owner ,uid_map ,gid_map ,storage ,channel=None ,continuity="new"):
+    """Makes a mount and serves it. Each open transfer of the storage's record
+    that involves the store is recovered before it is served; when one waits
+    for a person, the mount is refused, with EBUSY, naming it, until the
+    person's choice is carried out by recover."""
     import Transfer
     with self.lock_transfer:
       if self.is__stopping: raise OSError(errno.ESHUTDOWN ,"the server is stopping")
@@ -236,10 +243,12 @@ class Server:
         raise OSError(errno.EBUSY ,f"{target} is already an Eanpi mount")
       if self.mount__find_store(store) is not None:
         raise OSError(errno.EBUSY ,f"store {store} is already mounted")
-      mount = Mount.Mount(store ,target ,owner ,uid_map ,gid_map ,work)
+      mount = Mount.Mount(store ,target ,owner ,uid_map ,gid_map ,storage ,continuity)
       try:
-        list_recovery = Transfer.recovery__mount(self ,mount)
-        if channel is None: Mount.fuse__mount(mount)
+        list_recovery ,list_waiting = Transfer.recovery__mount(self ,mount)
+        if list_waiting:
+          raise OSError(errno.EBUSY ,f"transfer {', '.join(list_waiting)} waits for a person's choice: complete, rollback or keep")
+        if channel is None: Mount.fuse__attach(mount ,self.fuse)
         else: mount.channel = channel
       except BaseException:
         mount.close()
@@ -249,6 +258,81 @@ class Server:
     self.out("mount" ,f"{os.fsdecode(mount.store)} at {os.fsdecode(mount.target)}")
     for line in list_recovery: self.out("recovery" ,line)
     return list_recovery
+
+  def recover(self ,storage ,id ,choice):
+    """Carries out a person's choice, complete, rollback or keep, for a
+    transfer waiting in the record of storage. Its stores are reached
+    directly, not served, as they are while it waits. Returns the outcome."""
+    import Transfer
+    import IdMap
+    Record = importlib.import_module("Transfer·Record")
+    Recovery = importlib.import_module("Transfer·Recovery")
+    with self.lock_transfer:
+      filep = os.fsdecode(os.path.join(os.path.abspath(os.fsencode(storage)) ,Mount.PATH_TRANSFER ,Mount.FILEN_RECORD))
+      with Record.open(filep) as record:
+        row = record.row(id)
+      if row is None: raise OSError(errno.ENOENT ,f"no transfer {id} in the record of {storage}")
+      if row["state"] not in Record.STATE_OPEN: raise OSError(errno.EALREADY ,f"transfer {id} is {row['state']} already")
+      list_opened = []
+      try:
+        def mount__reach(store ,storage_of):
+          found = self.mount__find_store(bytes(store))
+          if found is not None: return found
+          m = Mount.Mount(bytes(store) ,bytes(store) ,(0 ,0) ,IdMap.IdMap([(0 ,0 ,1)]) ,IdMap.IdMap([(0 ,0 ,1)]) ,bytes(storage_of))
+          list_opened.append(m)
+          return m
+        mount_destination = mount__reach(row["store_destination"] ,row["storage_destination"])
+        if bytes(row["store_source"]) == bytes(row["store_destination"]): mount_source = mount_destination
+        else: mount_source = mount__reach(row["store_source"] ,row["storage_source"])
+        root = os.path.abspath(os.fsencode(storage))
+        anchor = mount_destination if mount_destination.storage == root else mount_source
+        try:
+          line ,outcome = Transfer.recovery__one(self ,anchor ,id ,choice ,list_mount_extra=list_opened)
+        except Recovery.Refused as e:
+          raise OSError(errno.EINVAL ,str(e))
+      finally:
+        for m in list_opened: m.close()
+    self.out("recover" ,line)
+    return outcome
+
+  def storage__mounts(self ,storage):
+    root = os.path.abspath(os.fsencode(storage))
+    return [m for m in list(self.list_mount) if m.storage == root]
+
+  def storage_leaving(self ,storage ,is__cancel=False):
+    """A storage about to be unplugged: its mounts are ended. Refused while a
+    transfer involves it, unless is__cancel, when that transfer is undone
+    first."""
+    list_mount = self.storage__mounts(storage)
+    running = self.transfer_running
+    if running is not None and any(m in running["list_mount"] for m in list_mount):
+      if not is__cancel: raise OSError(errno.EBUSY ,f"transfer {running['id']} involves the storage {storage}")
+      running["cancel"].set()
+    for m in list_mount:
+      self.mount__end__wait(m.target)
+    return [os.fsdecode(m.target) for m in list_mount]
+
+  def storage_gone(self ,storage):
+    """A storage pulled out: a transfer involving it is cancelled, and undone
+    on the sides still present as far as it can be, the rest left for
+    recovery; its mounts are ended lazily."""
+    list_mount = self.storage__mounts(storage)
+    running = self.transfer_running
+    if running is not None and any(m in running["list_mount"] for m in list_mount):
+      running["cancel"].set()
+    for m in list_mount:
+      self.mount__end__wait(m.target ,Kernel.MNT_DETACH)
+    return [os.fsdecode(m.target) for m in list_mount]
+
+  def mount__end__wait(self ,target ,flags=0):
+    """Ends a mount, waiting for a transfer that involves it to end first."""
+    import time
+    while True:
+      try:
+        return self.mount__end(target ,flags)
+      except OSError as e:
+        if e.errno != errno.EBUSY or self.transfer_running is None: raise
+      time.sleep(0.05)
 
   def mount__end(self ,target ,flags=0):
     """Unmounts a mount. Refused while a transfer involves it."""
@@ -265,7 +349,7 @@ class Server:
 
   def transfer(self ,request ,hook=None ,observe=None):
     """Makes a transfer and returns its Result. hook, for tests, is called
-    at each point of the transfer, and after each journal record; observe,
+    at each point of the transfer, and after each record; observe,
     for tests, is what the plan reads the system through."""
     import Transfer
     result = Transfer.run(self ,request ,hook ,observe)
@@ -287,8 +371,24 @@ class Server:
         "mount": [m.description() for m in self.list_mount]
         ,"transfer": running
         ,"recovery": [{"store": os.fsdecode(s) ,"id": i ,"waiting_for": [os.fsdecode(n) for n in need]} for s ,i ,need in self.list_recovery_pending]
+        ,"waiting_person": self.waiting__list()
       }
     return self.on_reader(make)
+
+  def waiting__list(self):
+    """Each transfer waiting for a person, in the records of the storages
+    mounted: its storage, id, state and reason."""
+    Record = importlib.import_module("Transfer·Record")
+    result = []
+    for storage in dict.fromkeys(m.storage for m in self.list_mount):
+      filep = os.fsdecode(os.path.join(storage ,Mount.PATH_TRANSFER ,Mount.FILEN_RECORD))
+      try:
+        with Record.open(filep) as record:
+          for id ,state ,reason in record.list__waiting():
+            result.append({"storage": os.fsdecode(storage) ,"id": id ,"state": state ,"reason": reason})
+      except Exception:
+        pass
+    return result
 
   def version(self):
     return Version.VERSION

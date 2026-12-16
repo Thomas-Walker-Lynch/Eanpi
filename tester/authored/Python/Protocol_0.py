@@ -16,7 +16,7 @@ import Protocol as P
 
 LIST_MODULE = (
   "Version" ,"Kernel" ,"Protocol" ,"IdMap" ,"Node" ,"Handle" ,"Store" ,"Mount" ,"Operation" ,"Hold"
-  ,"Server" ,"Transfer·Plan" ,"Transfer·Journal" ,"Transfer·Recovery" ,"Transfer" ,"Control"
+  ,"Server" ,"Transfer·Plan" ,"Transfer·Record" ,"Transfer·Recovery" ,"Transfer" ,"Control"
 )
 
 # fuse.h, protocol 7.39

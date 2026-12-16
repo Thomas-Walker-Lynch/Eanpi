@@ -30,111 +30,123 @@
 
       <RT·TOC level="1"></RT·TOC>
 
-      <h1>Purpose</h1>
-      <p>
-        Mosaic is a tool for hierarchical white box testing. Each piece of a program must have integrity for the complete picture to emerge, so with Mosaic we test the pieces, then the communication between the pieces. <RT·code>introduction_structured-testing.html</RT·code>, beside this document, explains the approach.
-      </p>
-      <p>
-        Mosaic has two implementations, one for Java and one for Python, and a project uses the one in its own language. Both follow the same rules, write the same test log, and are built and tested together in this one Harmony project.
-      </p>
+      <RT·section id="sec-purpose">
+        <RT·name>Purpose</RT·name>
+        <p>
+          Mosaic is a tool for hierarchical white box testing. Each piece of a program must have integrity for the complete picture to emerge, so with Mosaic we test the pieces, then the communication between the pieces. <RT·code>introduction_structured-testing.html</RT·code>, beside this document, explains the approach.
+        </p>
+        <p>
+          Mosaic has two implementations, one for Java and one for Python, and a project uses the one in its own language. Both follow the same rules, write the same test log, and are built and tested together in this one Harmony project.
+        </p>
+      </RT·section>
 
-      <h1>What a test is</h1>
-      <p>
-        A <RT·term>test</RT·term> is a function that is given one argument, <RT·code>io</RT·code>, through which it can read what the function under test wrote and give it input. The <RT·term>Testbench</RT·term> runs each test in a module and counts it as passing only when all of these hold:
-      </p>
-      <ol>
-        <li>It returns exactly true: <RT·code>True</RT·code> in Python, <RT·code>Boolean.TRUE</RT·code> in Java. A value that is merely true, such as <RT·code>1</RT·code>, fails.</li>
-        <li>It raises or throws nothing.</li>
-        <li>It leaves nothing on stdout or stderr.</li>
-      </ol>
-      <p>
-        The third rule means a passing test is silent, and a test that checks the output of the function under test clears the capture after reading it. The Testbench then prints a line for each test and a summary of the counts, and writes the output and traceback of each failing test to the test log. A test module run this way exits with status 0 only when every test passed, and at least one test ran.
-      </p>
-      <p>
-        <RT·code>writing_test.html</RT·code> is the manual for writing tests in either language.
-      </p>
+      <RT·section id="sec-what-a-test-is">
+        <RT·name>What a test is</RT·name>
+        <p>
+          A <RT·term>test</RT·term> is a function that is given one argument, <RT·code>io</RT·code>, through which it can read what the function under test wrote and give it input. The <RT·term>Testbench</RT·term> runs each test in a module and counts it as passing only when all of these hold:
+        </p>
+        <ol>
+          <li>It returns exactly true: <RT·code>True</RT·code> in Python, <RT·code>Boolean.TRUE</RT·code> in Java. A value that is merely true, such as <RT·code>1</RT·code>, fails.</li>
+          <li>It raises or throws nothing.</li>
+          <li>It leaves nothing on stdout or stderr.</li>
+        </ol>
+        <p>
+          The third rule means a passing test is silent, and a test that checks the output of the function under test clears the capture after reading it. The Testbench then prints a line for each test and a summary of the counts, and writes the output and traceback of each failing test to the test log. A test module run this way exits with status 0 only when every test passed, and at least one test ran.
+        </p>
+        <p>
+          <RT·code>writing_test.html</RT·code> is the manual for writing tests in either language.
+        </p>
+      </RT·section>
 
-      <h1>Where things are</h1>
-      <ol>
-        <li><RT·code>developer/authored/Java.javac/</RT·code> : The Java sources, in the package <RT·code>com.ReasoningTechnology.Mosaic</RT·code>. The <RT·code>javac</RT·code> build component compiles them into a jar.</li>
-        <li><RT·code>developer/authored/Python.copy/Mosaic/</RT·code> : The Python package <RT·code>Mosaic</RT·code>, used as it is written.</li>
-        <li><RT·code>consumer/Java/Mosaic.jar</RT·code> and <RT·code>consumer/Python/Mosaic/</RT·code> : The work product, after the developer builds and promotes it.</li>
-        <li><RT·code>tester/authored/Java/</RT·code> and <RT·code>tester/authored/Python/</RT·code> : Mosaic's own regression tests, run by <RT·code>test_all</RT·code>.</li>
-        <li><RT·code>developer/authored/deprecated/</RT·code> : Files of the project's layout before Harmony, kept with their old paths.</li>
-      </ol>
-      <p>
-        <RT·code>developer/document/build.html</RT·code> describes the build, and <RT·code>tester/document/test_all.html</RT·code> the regression tests.
-      </p>
+      <RT·section id="sec-where-things-are">
+        <RT·name>Where things are</RT·name>
+        <ol>
+          <li><RT·code>developer/authored/Java.javac/</RT·code> : The Java sources, in the package <RT·code>com.ReasoningTechnology.Mosaic</RT·code>. The <RT·code>javac</RT·code> build component compiles them into a jar.</li>
+          <li><RT·code>developer/authored/Python.copy/Mosaic/</RT·code> : The Python package <RT·code>Mosaic</RT·code>, used as it is written.</li>
+          <li><RT·code>consumer/Java/Mosaic.jar</RT·code> and <RT·code>consumer/Python/Mosaic/</RT·code> : The work product, after the developer builds and promotes it.</li>
+          <li><RT·code>tester/authored/Java/</RT·code> and <RT·code>tester/authored/Python/</RT·code> : Mosaic's own regression tests, run by <RT·code>test_all</RT·code>.</li>
+          <li><RT·code>developer/authored/deprecated/</RT·code> : Files of the project's layout before Harmony, kept with their old paths.</li>
+        </ol>
+        <p>
+          <RT·code>developer/document/build.html</RT·code> describes the build, and <RT·code>tester/document/test_all.html</RT·code> the regression tests.
+        </p>
+      </RT·section>
 
-      <h1>Using Mosaic in another project</h1>
-      <p>
-        A Harmony project that tests with Mosaic takes it as a project dependency, as <RT·code>administrator/document/how-to_add-project-dependency.html</RT·code> describes. Mosaic's work product is in its <RT·code>consumer/</RT·code> directory, which git does not track, so the Mosaic beside the project has to be built once after it is cloned:
-      </p>
-      <RT·code>
-        > cd ..
-        > git clone https://github.com/Thomas-Walker-Lynch/Mosaic
-        > cd Mosaic
-        > ./setup developer
-        > build "*"
-        > promote write
-        > exit
-      </RT·code>
-      <p>
-        In the project that uses Mosaic, the administrator links in Mosaic's work product, the <RT·code>consumer</RT·code> directory, so the project sees what Mosaic built and nothing else of it:
-      </p>
-      <RT·code>
-        > cd $REPO_HOME/shared/project-dependency
-        > ln -s project/Mosaic/consumer Mosaic
-      </RT·code>
-      <p>
-        and writes <RT·code>Mosaic.init</RT·code> beside the link. As with any project dependency, the link is not tracked; each clone makes its own, following Harmony's <RT·code>how-to_add-project-dependency.html</RT·code>. The init file puts the Python package on <RT·code>PYTHONPATH</RT·code> and the jar on <RT·code>CLASSPATH</RT·code>, so a test in any role imports or loads Mosaic with nothing more said:
-      </p>
-      <RT·code>
-        # -*- mode: sh; sh-shell: bash; -*-
-        # Mosaic.init
-        # --------------------------------------------------------------------------------
-        # Put Mosaic's promoted work product on PYTHONPATH and CLASSPATH. The Mosaic
-        # project sits beside this one and has been built and promoted there; its
-        # consumer directory is linked here as Mosaic.
+      <RT·section id="sec-using-mosaic-in-another-project">
+        <RT·name>Using Mosaic in another project</RT·name>
+        <p>
+          A Harmony project that tests with Mosaic takes it as a project dependency, as <RT·code>administrator/document/how-to_add-project-dependency.html</RT·code> describes. Mosaic's work product is in its <RT·code>consumer/</RT·code> directory, which git does not track, so the Mosaic beside the project has to be built once after it is cloned:
+        </p>
+        <RT·code>
+          > cd ..
+          > git clone https://github.com/Thomas-Walker-Lynch/Mosaic
+          > cd Mosaic
+          > ./setup developer
+          > build "*"
+          > promote write
+          > exit
+        </RT·code>
+        <p>
+          In the project that uses Mosaic, the administrator links in Mosaic's work product, the <RT·code>consumer</RT·code> directory, so the project sees what Mosaic built and nothing else of it:
+        </p>
+        <RT·code>
+          > cd $REPO_HOME/shared/project-dependency
+          > ln -s project/Mosaic/consumer Mosaic
+        </RT·code>
+        <p>
+          and writes <RT·code>Mosaic.init</RT·code> beside the link. As with any project dependency, the link is not tracked; each clone makes its own, following Harmony's <RT·code>how-to_add-project-dependency.html</RT·code>. The init file puts the Python package on <RT·code>PYTHONPATH</RT·code> and the jar on <RT·code>CLASSPATH</RT·code>, so a test in any role imports or loads Mosaic with nothing more said:
+        </p>
+        <RT·code>
+          # -*- mode: sh; sh-shell: bash; -*-
+          # Mosaic.init
+          # --------------------------------------------------------------------------------
+          # Put Mosaic's promoted work product on PYTHONPATH and CLASSPATH. The Mosaic
+          # project sits beside this one and has been built and promoted there; its
+          # consumer directory is linked here as Mosaic.
 
-        mosaic_dp="$REPO_HOME/shared/project-dependency/Mosaic"
-        if [[ -f "$mosaic_dp/Python/Mosaic/__init__.py" ]]; then
-          PYTHONPATH="$mosaic_dp/Python${PYTHONPATH:+:$PYTHONPATH}"
-          export PYTHONPATH
-        elif [[ "$ROLE" == "administrator" ]]; then
-          echo "Mosaic.init: no $mosaic_dp/Python/Mosaic; build and promote Mosaic"
-        fi
-        if [[ -f "$mosaic_dp/Java/Mosaic.jar" ]]; then
-          CLASSPATH="$mosaic_dp/Java/Mosaic.jar${CLASSPATH:+:$CLASSPATH}"
-          export CLASSPATH
-        fi
-        unset mosaic_dp
-      </RT·code>
-      <p>
-        A project in one language can leave out the other language's half. A Python test module then begins with <RT·code>import Mosaic</RT·code>, and a Java test imports from <RT·code>com.ReasoningTechnology.Mosaic</RT·code>.
-      </p>
-      <p>
-        Harmony's <RT·code>shared/tool/setup</RT·code> sources each <RT·code>.init</RT·code> file once, when a role is taken on. A role shell started before the link was made, or before Mosaic was promoted, has no Mosaic on its paths, and its tests fail with <RT·code>ModuleNotFoundError: No module named 'Mosaic'</RT·code>. Leave the role and take it on again, and check with <RT·code>echo $PYTHONPATH</RT·code>.
-      </p>
+          mosaic_dp="$REPO_HOME/shared/project-dependency/Mosaic"
+          if [[ -f "$mosaic_dp/Python/Mosaic/__init__.py" ]]; then
+            PYTHONPATH="$mosaic_dp/Python${PYTHONPATH:+:$PYTHONPATH}"
+            export PYTHONPATH
+          elif [[ "$ROLE" == "administrator" ]]; then
+            echo "Mosaic.init: no $mosaic_dp/Python/Mosaic; build and promote Mosaic"
+          fi
+          if [[ -f "$mosaic_dp/Java/Mosaic.jar" ]]; then
+            CLASSPATH="$mosaic_dp/Java/Mosaic.jar${CLASSPATH:+:$CLASSPATH}"
+            export CLASSPATH
+          fi
+          unset mosaic_dp
+        </RT·code>
+        <p>
+          A project in one language can leave out the other language's half. A Python test module then begins with <RT·code>import Mosaic</RT·code>, and a Java test imports from <RT·code>com.ReasoningTechnology.Mosaic</RT·code>.
+        </p>
+        <p>
+          Harmony's <RT·code>shared/tool/setup</RT·code> sources each <RT·code>.init</RT·code> file once, when a role is taken on. A role shell started before the link was made, or before Mosaic was promoted, has no Mosaic on its paths, and its tests fail with <RT·code>ModuleNotFoundError: No module named 'Mosaic'</RT·code>. Leave the role and take it on again, and check with <RT·code>echo $PYTHONPATH</RT·code>.
+        </p>
 
-      <h2>Where the link points</h2>
-      <p>
-        The link names Mosaic's <RT·code>consumer/</RT·code> directory, not the Python package inside it, nor the Mosaic project as a whole:
-      </p>
-      <ol>
-        <li>The <RT·code>consumer/</RT·code> directory is Mosaic's work product, and on a release branch it is the release. The link names the consumer directory of a checkout of Mosaic, so the project tests against whatever branch that checkout is on. Checking out a release branch there, <RT·code>release_v&lt;major&gt;</RT·code>, pins the project to a release, and the link itself does not change.</li>
-        <li>The link is untracked, and each clone makes its own, so it has one plain form for every project dependency: <RT·code>project/&lt;name&gt;/consumer</RT·code>. What lies inside, a Python package under <RT·code>Python/</RT·code> and a jar under <RT·code>Java/</RT·code>, is known to <RT·code>Mosaic.init</RT·code>, which git tracks.</li>
-        <li>One link serves both languages, and whatever else Mosaic places in <RT·code>consumer/</RT·code>, such as documents.</li>
-        <li>A link to the Mosaic project as a whole would show its sources and scratch files as well, which a project using Mosaic has no use for.</li>
-      </ol>
-      <p>
-        A link to the package itself, <RT·code>consumer/Python/Mosaic</RT·code>, does not work with this init file, and is not to be used. Python finds a package by looking, in each directory on its path, for a directory of the package's name holding <RT·code>__init__.py</RT·code>; so the path entry is the directory that holds <RT·code>Mosaic/</RT·code>, which here is <RT·code>consumer/Python</RT·code>. With the link on the package, that directory would be <RT·code>shared/project-dependency</RT·code> itself, and putting it on the path would make every other name there importable.
-      </p>
+        <RT·section id="sec-where-the-link-points">
+          <RT·name>Where the link points</RT·name>
+          <p>
+            The link names Mosaic's <RT·code>consumer/</RT·code> directory, not the Python package inside it, nor the Mosaic project as a whole:
+          </p>
+          <ol>
+            <li>The <RT·code>consumer/</RT·code> directory is Mosaic's work product, and on a release branch it is the release. The link names the consumer directory of a checkout of Mosaic, so the project tests against whatever branch that checkout is on. Checking out a release branch there, <RT·code>release_v&lt;major&gt;</RT·code>, pins the project to a release, and the link itself does not change.</li>
+            <li>The link is untracked, and each clone makes its own, so it has one plain form for every project dependency: <RT·code>project/&lt;name&gt;/consumer</RT·code>. What lies inside, a Python package under <RT·code>Python/</RT·code> and a jar under <RT·code>Java/</RT·code>, is known to <RT·code>Mosaic.init</RT·code>, which git tracks.</li>
+            <li>One link serves both languages, and whatever else Mosaic places in <RT·code>consumer/</RT·code>, such as documents.</li>
+            <li>A link to the Mosaic project as a whole would show its sources and scratch files as well, which a project using Mosaic has no use for.</li>
+          </ol>
+          <p>
+            A link to the package itself, <RT·code>consumer/Python/Mosaic</RT·code>, does not work with this init file, and is not to be used. Python finds a package by looking, in each directory on its path, for a directory of the package's name holding <RT·code>__init__.py</RT·code>; so the path entry is the directory that holds <RT·code>Mosaic/</RT·code>, which here is <RT·code>consumer/Python</RT·code>. With the link on the package, that directory would be <RT·code>shared/project-dependency</RT·code> itself, and putting it on the path would make every other name there importable.
+          </p>
+        </RT·section>
+      </RT·section>
 
-      <h1>History</h1>
-      <p>
-        Mosaic began in 2024 as the test bench of the Ariadne project, and was written in Java. Version 2.0 put the project on the Harmony skeleton, added the Python implementation, and replaced the Java logging libraries slf4j and logback with a log file Mosaic writes itself, so the Java half has no dependency but the JDK.
-      </p>
+      <RT·section id="sec-history">
+        <RT·name>History</RT·name>
+        <p>
+          Mosaic began in 2024 as the test bench of the Ariadne project, and was written in Java. Version 2.0 put the project on the Harmony skeleton, added the Python implementation, and replaced the Java logging libraries slf4j and logback with a log file Mosaic writes itself, so the Java half has no dependency but the JDK.
+        </p>
+      </RT·section>
 
     </RT·article>
   </body>

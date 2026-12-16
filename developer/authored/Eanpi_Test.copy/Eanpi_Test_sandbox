@@ -1,0 +1,46 @@
+#!/usr/bin/env -S python3 -B
+# -*- mode: python; coding: utf-8; python-indent-offset: 2; indent-tabs-mode: nil -*-
+"""
+Eanpi_Test_sandbox - the person's side of the Eanpi_Test gate.
+
+The Mount tests clear the sandbox when they start and when they end. After a
+test that died, a person clears it here: the processes of the account's
+temporary accounts are killed, the mounts the gate made in its sandbox are
+ended, and the temporary accounts are deleted. Run under the account the
+tests run under, in its tester role, where Man-In-Grey and consumer/Eanpi_Test
+are on PYTHONPATH.
+
+Usage: Eanpi_Test_sandbox <command>
+  help | -h | --help   print this message (also printed when given no arguments)
+  clear                clear the sandbox, and say what was cleared
+
+Exit status: 0 when done, 1 when the gate refused or failed, 2 when given
+wrong arguments.
+"""
+
+import sys ,importlib
+sys.dont_write_bytecode = True
+
+
+def print_help():
+  print(__doc__.strip())
+  return 0
+
+def CLI(argv=None):
+  argv = sys.argv[1:] if argv is None else argv
+  if not argv or argv[0] in ("help" ,"-h" ,"--help"): return print_help()
+  if argv != ["clear"]:
+    print(f"Error: unknown command {' '.join(argv)!r}; run Eanpi_Test_sandbox for its usage" ,file=sys.stderr)
+    return 2
+  Gate = importlib.import_module("Sandbox·Client")
+  try:
+    cleared = Gate.sandbox__clear()
+  except Gate.GateError as error:
+    print(f"Eanpi_Test_sandbox: {error}" ,file=sys.stderr)
+    return 1
+  print(f"cleared: {cleared['count_of__process']} processes killed, {cleared['count_of__mount']} mounts ended, {cleared['count_of__account']} temporary accounts deleted")
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(CLI())

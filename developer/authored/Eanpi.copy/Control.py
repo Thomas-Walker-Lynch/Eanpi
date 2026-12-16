@@ -14,15 +14,25 @@ status: ok, or for a transfer its outcome (done, refused or cancelled); or
 error, with error naming the errno or the reason, and message for a person.
 
   version    the server's version
-  status     the mounts, the transfer running and the requests it holds, and
-             any recovery waiting
+  status     the mounts, the transfer running and the requests it holds, each
+             recovery waiting for a store, and each transfer waiting for a
+             person
   mount      store, target, owner [uid ,gid], uid_map and gid_map as lists of
-             [inside ,outside ,count], and work
+             [inside ,outside ,count], storage (the storage's root), and
+             continuity (new, forward, backwards, sideways or unrelated;
+             new when not given); refused with EBUSY while a transfer
+             involving the store waits for a person
   unmount    target
   transfer   id, operation, source (a mount point), item (a list of paths),
              destination [mount point ,path], collision, and merge when
              collision is merge; the reply comes when the transfer is over
   cancel     id, of the transfer running
+  storage_leaving  storage, and cancel true to undo a transfer involving it;
+             ends the storage's mounts, before an unplug
+  storage_gone     storage; a transfer involving it is cancelled, and its
+             mounts are ended lazily, after a drive was pulled out
+  recover    storage, id, and choice: complete, rollback or keep, for a
+             transfer waiting for a person
   stop       end every mount and exit; refused while a transfer runs
 """
 
@@ -56,7 +66,8 @@ def message__answer(server ,message):
       return reply__ok(**server.status())
     if command == "mount":
       list_recovery = server.mount__make(
-        message["store"] ,message["target"] ,message["owner"] ,message["uid_map"] ,message["gid_map"] ,message["work"]
+        message["store"] ,message["target"] ,message["owner"] ,message["uid_map"] ,message["gid_map"] ,message["storage"]
+        ,continuity=message.get("continuity" ,"new")
       )
       return reply__ok(recovery=list_recovery)
     if command == "unmount":
@@ -74,6 +85,12 @@ def message__answer(server ,message):
     if command == "cancel":
       server.cancel(message["id"])
       return reply__ok()
+    if command == "storage_leaving":
+      return reply__ok(unmounted=server.storage_leaving(message["storage"] ,bool(message.get("cancel" ,False))))
+    if command == "storage_gone":
+      return reply__ok(unmounted=server.storage_gone(message["storage"]))
+    if command == "recover":
+      return reply__ok(outcome=server.recover(message["storage"] ,message["id"] ,message["choice"]))
     if command == "stop":
       server.stop()
       return reply__ok()
@@ -193,11 +210,21 @@ def version(filepa_socket=FILEPA_SOCKET_DEFAULT):
 def status(filepa_socket=FILEPA_SOCKET_DEFAULT):
   return request({"command": "status"} ,filepa_socket)
 
-def mount(store ,target ,owner ,uid_map ,gid_map ,work ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+def mount(store ,target ,owner ,uid_map ,gid_map ,storage ,continuity="new" ,filepa_socket=FILEPA_SOCKET_DEFAULT):
   return request({
     "command": "mount" ,"store": os.fsdecode(store) ,"target": os.fsdecode(target) ,"owner": list(owner)
-    ,"uid_map": [list(x) for x in uid_map] ,"gid_map": [list(x) for x in gid_map] ,"work": os.fsdecode(work)
+    ,"uid_map": [list(x) for x in uid_map] ,"gid_map": [list(x) for x in gid_map] ,"storage": os.fsdecode(storage)
+    ,"continuity": continuity
   } ,filepa_socket)
+
+def storage_leaving(storage ,is__cancel=False ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({"command": "storage_leaving" ,"storage": os.fsdecode(storage) ,"cancel": bool(is__cancel)} ,filepa_socket)
+
+def storage_gone(storage ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({"command": "storage_gone" ,"storage": os.fsdecode(storage)} ,filepa_socket)
+
+def recover(storage ,id ,choice ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  return request({"command": "recover" ,"storage": os.fsdecode(storage) ,"id": id ,"choice": choice} ,filepa_socket)
 
 def unmount(target ,filepa_socket=FILEPA_SOCKET_DEFAULT):
   return request({"command": "unmount" ,"target": os.fsdecode(target)} ,filepa_socket)

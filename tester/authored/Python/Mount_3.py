@@ -3,58 +3,47 @@
 """
 Mount_3
 
-Interrupt, through a FUSE mount: a child waiting on a held request and sent
-SIGKILL ends at once, its request answered EINTR and taken off the queue;
-and the transfer completes. A child sent a catchable signal sees an
-interrupted call.
+Interrupt, through a FUSE mount: a stand-in's worker waiting on a held
+request and sent SIGKILL ends at once, its request answered EINTR and taken
+off the queue; and the transfer completes. A worker that catches the signal
+sent sees an interrupted call.
 
-Needs root and /dev/fuse; without them the test fails, logging why.
+The mount, a temporary account and a stand-in under it come from the
+Eanpi_Test gate; the stand-in signals its own workers. Without the gate, or
+without /dev/fuse, the test fails, logging why.
 """
 
-import sys ,os ,time ,signal
+import sys ,os ,time
 
 import Mosaic
 import Fixture
 import Transfer
 
-INSIDE = (5000 ,5000)
-U = Fixture.OUTSIDE_UID
-
-CODE_HANDLED = """
-import os ,signal ,errno
-signal.signal(signal.SIGUSR1 ,lambda n ,f: None)
-signal.siginterrupt(signal.SIGUSR1 ,True)
-try:
-  os.stat({path!r})
-  print("answered")
-except OSError as e:
-  print(errno.errorcode[e.errno])
-"""
-
 
 def test_interrupt_0(io):
   problem = Fixture.mount__problem()
   if problem: return Fixture.not_run("test_interrupt_0" ,problem)
-  place = Fixture.Place()
-  running = Fixture.ServerRunning(place)
-  list_child = []
+  sandbox = Fixture.Sandbox()
+  running = None
   try:
-    target ,store = running.mount("home" ,INSIDE ,(U ,U))
-    Fixture.tree__write(store ,{"a": None ,"a/item": b"item" ,"to": None} ,INSIDE)
+    U = sandbox.account()
+    running = Fixture.ServerRunning(sandbox.place ,uid_admin=os.geteuid() ,fuse=sandbox.fuse)
+    target ,store = running.mount("home" ,Fixture.owner() ,(U["uid"] ,U["gid"]))
+    Fixture.tree__write(store ,{"a": None ,"a/item": b"item" ,"to": None})
+    as_u = sandbox.stand_in(U)
     hook ,reached ,go = Fixture.hook__pause("hold_narrow")
     thread ,box = Fixture.transfer__thread(running.server ,Transfer.Request("I1" ,"move" ,target ,[b"a/item"] ,target ,b"to") ,hook)
     is__reached = reached.wait(10)
     path = os.path.join(target ,"a" ,"item")
-    killed = Fixture.child__run(f"import os; os.stat({path!r}); print('answered')" ,wait=False)
-    handled = Fixture.child__run(CODE_HANDLED.format(path=path) ,wait=False)
-    list_child += [killed ,handled]
+    killed = as_u.start("stat" ,path=path).get("worker")
+    handled = as_u.start("stat" ,is__handler=True ,path=path).get("worker")
     is__held = Fixture.wait__held(running.server ,2)
     start = time.time()
-    killed.send_signal(signal.SIGKILL)
-    killed.wait(10)
+    as_u.signal(killed ,"SIGKILL")
+    end_killed = as_u.wait(killed ,10)
     took = time.time() - start
-    handled.send_signal(signal.SIGUSR1)
-    out_handled ,err_handled = handled.communicate(timeout=10)
+    as_u.signal(handled ,"SIGUSR1")
+    end_handled = as_u.wait(handled ,10)
     held_after = running.server.hold.count__held()
     go.set()
     thread.join(20)
@@ -62,16 +51,14 @@ def test_interrupt_0(io):
     return Fixture.all__logged("test_interrupt_0" ,[
       ("paused" ,is__reached)
       ,("both held" ,is__held)
-      ,("SIGKILL ends the child at once" ,killed.returncode == -signal.SIGKILL and took < 5)
-      ,("a caught signal: an interrupted call" ,out_handled.strip() == "EINTR")
+      ,("SIGKILL ends the worker at once" ,end_killed.get("signal") == "SIGKILL" and took < 5)
+      ,("a caught signal: an interrupted call" ,Fixture.answer__errno(end_handled.get("answer") or {}) == "EINTR")
       ,("taken off the queue" ,held_after == 0)
       ,("the transfer completes" ,result is not None and result.outcome == "done" and os.path.exists(os.path.join(store ,"to" ,"item")))
     ])
   finally:
-    for c in list_child:
-      if c.poll() is None: c.kill()
-    running.stop()
-    place.close()
+    if running is not None: running.stop()
+    sandbox.close()
 
 
 if __name__ == "__main__":

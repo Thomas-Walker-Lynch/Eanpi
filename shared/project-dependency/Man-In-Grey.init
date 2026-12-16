@@ -1,0 +1,43 @@
+# -*- mode: sh; sh-shell: bash; -*-
+# init files are bash script
+
+# Man-In-Grey.init
+# --------------------------------------------------------------------------------
+# Put Man-In-Grey's promoted library on PYTHONPATH, so the tests can compose
+# journals for the Eanpi_Test gate through Journal·Interface, and the
+# developer can build the gate from Man-In-Grey's Gate.lib.c.
+#
+# Installation notes:
+#   1. Clone Man-In-Grey beside this project:
+#        > cd $REPO_HOME/..
+#        > git clone https://github.com/Thomas-Walker-Lynch/Man-In-Grey
+#   2. In Man-In-Grey, build and promote, so that consumer/Man_In_Grey/ and
+#      consumer/Man_In_Grey__Gate/ exist:
+#        > cd Man-In-Grey
+#        > ./setup developer
+#        > build "*"
+#        > promote write
+#        > exit
+#   3. Here, link Man-In-Grey's consumer directory. The link is not tracked;
+#      each clone makes its own:
+#        > cd $REPO_HOME/shared/project-dependency
+#        > ln -s project/Man-In-Grey/consumer Man-In-Grey
+#   4. Leave each role shell and take the role on again.
+#
+# Only the composer side reads PYTHONPATH: the gate starts the guard and the
+# interpreter with /usr/bin/python3, from where Eanpi_Test_install put them.
+# Both sides import cbor2: python3 -m pip install cbor2, for the Python the
+# tests run under and for /usr/bin/python3.
+
+Man_In_Grey__dp="$REPO_HOME/shared/project-dependency/Man-In-Grey/Man_In_Grey"
+if [[ ! -f "$Man_In_Grey__dp/Journal·Interface.py" ]]; then
+  if [[ "$ROLE" == "administrator" ]]; then
+    echo "Man-In-Grey.init: no $Man_In_Grey__dp/Journal·Interface.py; link Man-In-Grey's consumer directory, as the notes in Man-In-Grey.init say"
+  fi
+else
+  case ":${PYTHONPATH:-}:" in
+    *":$Man_In_Grey__dp:"*) ;;
+    *) export PYTHONPATH="$Man_In_Grey__dp${PYTHONPATH:+:$PYTHONPATH}" ;;
+  esac
+fi
+unset Man_In_Grey__dp

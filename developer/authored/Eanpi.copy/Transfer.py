@@ -12,26 +12,29 @@ A transfer, holding the server's transfer lock:
   2. makes its plan (Transfer·Plan), and is refused, placing nothing, when a
      check fails;
   3. narrows the hold to the plan's hold set, releasing the held requests
-     that do not touch it;
-  4. writes the plan to its journal, and stages each item: a move within one
-     file system renames it into the stage, a copy, or a move between file
-     systems, copies it there, durably; then records staged and commit;
+     that do not touch it; the hold lasts until the transfer is done or
+     undone;
+  4. records the plan in the storage records, the destination's first
+     (Transfer·Record), and stages each item: a move within one file system
+     renames it into the stage, a copy, or a move between file systems,
+     copies it there, durably; records staged;
   5. gives each staged item its owner and bits, and renames it into the
      destination: with RENAME_NOREPLACE where the name is free, with
      RENAME_EXCHANGE where it replaces an entry, which carries the replaced
-     entry into the stage in the same step; then records placed;
-  6. deletes the source items of a move between file systems, and the stage;
-     records done, and removes the journal;
+     entry into the stage in the same step; records placed;
+  6. records committed, the point of no return, then deletes the sources of
+     a move between file systems, the entries replaced, and the stage;
+     records finished;
   7. marks removed each node whose entry left its mount, and ends the hold,
      releasing the held requests in the order they arrived.
 
-A failure before commit undoes what was done; after it, the transfer is
-finished. Either way the hold is released last. The transfer works on the
-stores through its own descriptors, never through a mount.
+A failure or a cancel before committed undoes what was done; after it, the
+transfer is finished. Either way the hold is released last. The transfer
+works on the stores through its own descriptors, never through a mount.
 
-hook, for tests, is called at hold_wide and hold_narrow, and after each
-journal record, with its name. A hook raising Transfer·Recovery.Crash stops
-the transfer where it stands, leaving the journal for recovery.
+hook, for tests, is called at hold_wide and hold_narrow, after each record,
+and after each step of each placement. A hook raising Transfer·Recovery.Crash
+stops the transfer where it stands, leaving the records for recovery.
 """
 
 import os ,stat ,errno ,importlib
@@ -40,15 +43,12 @@ import Kernel
 import Store
 
 Plan = importlib.import_module("Transfer·Plan")
-Journal = importlib.import_module("Transfer·Journal")
+Record = importlib.import_module("Transfer·Record")
 Recovery = importlib.import_module("Transfer·Recovery")
 
 Request = Plan.Request
 Crash = Recovery.Crash
-
-
-class Cancelled(Exception):
-  pass
+Cancelled = Recovery.Cancelled
 
 
 class Result:
@@ -171,21 +171,24 @@ def entry__copy(context ,fd_source_parent ,name ,fd_destination_parent ,name_des
 
 def stage(context ,cancel):
   """Puts each item in the stage: by rename for a move within one file
-  system, otherwise by copy."""
+  system, otherwise by copy. An item already staged is passed over."""
   plan = context.plan
   dict_link = {}
   for placement in plan.list_placement:
     if cancel is not None and cancel.is_set(): raise Cancelled()
-    fd_parent ,name = Store.parent__resolve(context.mount_source.fd_root ,placement.source)
-    try:
-      if plan.request.operation == "move" and plan.is__same_filesystem:
-        Kernel.renameat2(fd_parent ,name ,context.fd_stage ,placement.name__stage() ,Kernel.RENAME_NOREPLACE)
-      else:
-        entry__copy(context ,fd_parent ,name ,context.fd_stage ,placement.name__stage() ,placement.name__stage() ,b"" ,placement ,dict_link)
-    finally:
-      os.close(fd_parent)
-  Journal.directory__fsync(context.fd_stage)
-  Journal.directory__fsync(context.mount_destination.fd_stage)
+    if not Recovery.is__item_staged(context ,placement):
+      fd_parent ,name = Store.parent__resolve(context.mount_source.fd_root ,placement.source)
+      try:
+        if context.is__move_rename():
+          Kernel.renameat2(fd_parent ,name ,context.fd_stage ,placement.name__stage() ,Kernel.RENAME_NOREPLACE)
+        else:
+          entry__copy(context ,fd_parent ,name ,context.fd_stage ,placement.name__stage() ,placement.name__stage() ,b"" ,placement ,dict_link)
+      finally:
+        os.close(fd_parent)
+    context.point(f"stage {placement.index}")
+  Record.directory__fsync(context.fd_stage)
+  Record.directory__fsync(context.mount_destination.fd_stage)
+  if not context.is__move_rename(): Record.directory__fsync(context.mount_source.fd_root)
 
 
 # ----------------------------------------
@@ -221,34 +224,59 @@ def node__remove(plan ,mount_source ,mount_destination):
 # ----------------------------------------
 # the transfer
 
+def record__list(mount_source ,mount_destination):
+  """The storage records a transfer between two mounts writes: the
+  destination storage's, then the source storage's when it is another."""
+  list_record = [Record.open(mount_destination.filep_record)]
+  if mount_source.storage != mount_destination.storage:
+    try:
+      list_record.append(Record.open(mount_source.filep_record))
+    except BaseException:
+      list_record[0].close()
+      raise
+  return list_record
+
 def work(server ,plan ,mount_source ,mount_destination ,hook ,cancel):
   """Carries out a plan. Returns the outcome: done or cancelled."""
+  list_record = record__list(mount_source ,mount_destination)
   try:
-    journal = Journal.make(mount_destination.fd_journal ,plan.request.id ,plan.record())
-  except FileExistsError:
-    raise OSError(errno.EEXIST ,f"transfer id {plan.request.id} has a journal already, in {os.fsdecode(mount_destination.work)}")
-  context = Recovery.Context(plan ,mount_source ,mount_destination ,journal ,hook)
-  try:
-    hook__call(hook ,"plan")
+    for record in list_record:
+      if record.is__recorded(plan.request.id):
+        raise OSError(errno.EEXIST ,f"transfer id {plan.request.id} is in the record of {record.filep} already")
+    part = "both" if len(list_record) == 1 else None
+    list_part = [part] if part else ["destination" ,"source"]
+    for record ,p in zip(list_record ,list_part):
+      record.plan__write(plan ,p ,mount_source.storage ,mount_destination.storage)
+    context = Recovery.Context(plan ,mount_source ,mount_destination ,list_record ,hook)
     try:
-      context.stage__open(is__make=True)
-      stage(context ,cancel)
-      if cancel is not None and cancel.is_set(): raise Cancelled()
-      context.record("staged")
-      if cancel is not None and cancel.is_set(): raise Cancelled()
-      context.record("commit")
-    except Crash:
-      raise
-    except Cancelled:
-      Recovery.undo(context)
-      return "cancelled"
-    except BaseException:
-      Recovery.undo(context)
-      raise
-    Recovery.finish(context ,"commit")
-    return "done"
+      context.point("planned")
+      try:
+        context.stage__open(is__make=True)
+        stage(context ,cancel)
+        context.state__set("staged")
+        Recovery.place__all(context ,cancel)
+        context.state__set("placed")
+        if cancel is not None and cancel.is_set(): raise Cancelled()
+        context.state__set("committed")
+      except Crash:
+        raise
+      except Cancelled:
+        Recovery.undo(context)
+        return "cancelled"
+      except BaseException:
+        try:
+          Recovery.undo(context)
+        except Crash:
+          raise
+        except BaseException:
+          pass
+        raise
+      Recovery.finish(context)
+      return "done"
+    finally:
+      context.close()
   finally:
-    context.close()
+    for record in list_record: record.close()
 
 def run(server ,request ,hook=None ,observe=None):
   """Makes the transfer request, on the server's mounts. Returns a Result.
@@ -292,43 +320,80 @@ def run(server ,request ,hook=None ,observe=None):
 # recovery, when a mount is made
 
 def recovery__mount(server ,mount):
-  """Recovers each transfer whose journal is in the work directory of a mount
-  being made, before it is served. One that needs a store not yet mounted
-  waits. Returns a line for each, for the log. Run under the transfer lock."""
+  """Recovers each open transfer in the record of a mount's storage that
+  involves the mount's store, before the mount is served. One that needs a
+  store not yet mounted waits; one that cannot be decided alone waits for a
+  person. Returns (list of lines for the log ,list of ids waiting for a
+  person). Run under the transfer lock."""
   list_line = []
-  for id in Journal.list__id(mount.fd_journal):
-    list_line.append(recovery__one(server ,mount ,id))
-  return list_line
+  list_waiting = []
+  with Record.open(mount.filep_record) as record:
+    list_id = [id for id in record.list__open() if mount.store in (bytes(record.row(id)["store_source"]) ,bytes(record.row(id)["store_destination"]))]
+  for id in list_id:
+    line ,outcome = recovery__one(server ,mount ,id ,hook=server.hook_recovery)
+    list_line.append(line)
+    if outcome == "waiting_person": list_waiting.append(id)
+  return list_line ,list_waiting
 
-def recovery__one(server ,mount_destination ,id):
-  list_record = Journal.read(mount_destination.fd_journal ,id)
-  if not list_record or list_record[0].get("record") != "plan":
-    outcome ,plan = Recovery.recover(None ,mount_destination ,id)
-    return f"{id}: journal without a plan removed"
-  plan = Plan.Plan.from_record(list_record[0]["plan"])
-  mount_source = mount_destination if plan.store_source == mount_destination.store else server.mount__find_store(plan.store_source)
-  if mount_source is None:
-    need = [plan.store_source]
-    entry = (mount_destination.store ,id ,need)
+def mount__for(server ,mount ,store ,list_mount_extra=()):
+  """The mount of store: mount itself, while it is being made, one reached
+  for a person's choice, or one served."""
+  if store == mount.store: return mount
+  for m in list_mount_extra:
+    if m.store == store: return m
+  return server.mount__find_store(store)
+
+def recovery__one(server ,mount ,id ,choice=None ,hook=None ,list_mount_extra=()):
+  """Recovers one transfer, or carries out a person's choice for it. Returns
+  (line ,outcome)."""
+  with Record.open(mount.filep_record) as record:
+    row = record.row(id)
+    plan = record.plan__read(id)
+  store_source ,store_destination = bytes(row["store_source"]) ,bytes(row["store_destination"])
+  mount_source = mount__for(server ,mount ,store_source ,list_mount_extra)
+  mount_destination = mount__for(server ,mount ,store_destination ,list_mount_extra)
+  missing = [s for s ,m in ((store_source ,mount_source) ,(store_destination ,mount_destination)) if m is None]
+  if missing:
+    entry = (mount.store ,id ,missing)
     if entry not in server.list_recovery_pending: server.list_recovery_pending.append(entry)
-    return f"{id}: waits for store {os.fsdecode(plan.store_source)} to be mounted"
-  list_served = [m for m in (mount_source ,mount_destination) if m in server.list_mount]
-  if list_served: server.hold__wide(list_served)
+    return f"{id}: waits for store {', '.join(os.fsdecode(s) for s in missing)} to be mounted" ,"waiting_store"
+  list_record = record__list(mount_source ,mount_destination)
   try:
-    outcome ,plan = Recovery.recover(mount_source ,mount_destination ,id)
-    if list_served:
-      server.on_reader(node__remove ,plan ,mount_source if mount_source in server.list_mount else None ,mount_destination if mount_destination in server.list_mount else None)
+    list_state = [r.state(id) for r in list_record]
+    if any(s in ("undone" ,"kept") for s in list_state if s):
+      state = next(s for s in list_state if s in ("undone" ,"kept"))
+    else:
+      state = max((s for s in list_state if s in Recovery.ORDER) ,key=lambda s: Recovery.ORDER[s] ,default=None)
+    if state is None or state in ("undone" ,"kept" ,"finished"):
+      for r ,s in zip(list_record ,list_state):
+        if s is not None and s != state and state is not None and s in Record.STATE_OPEN: r.state__set(id ,state ,"brought into line with the other storage")
+      return f"{id}: {state or 'not recorded'}" ,state or "absent"
+    list_served = [m for m in (mount_source ,mount_destination) if m in server.list_mount]
+    list_served = list(dict.fromkeys(list_served))
+    if list_served: server.hold__wide(list_served)
+    try:
+      context = Recovery.Context(plan ,mount_source ,mount_destination ,list_record ,hook)
+      try:
+        continuity = getattr(mount ,"continuity" ,"new")
+        outcome = Recovery.recover(context ,state ,continuity ,choice)
+      finally:
+        context.close()
+      if list_served and outcome != "waiting_person":
+        server.on_reader(node__remove ,plan ,mount_source if mount_source in server.list_mount else None ,mount_destination if mount_destination in server.list_mount else None)
+    finally:
+      if list_served: server.hold__end()
+    return f"{id}: {outcome}" ,outcome
   finally:
-    if list_served: server.hold__end()
-  return f"{id}: {outcome}"
+    for r in list_record: r.close()
 
 def recovery__retry(server):
-  """Retries each recovery that waited, now that another store is mounted."""
+  """Retries each recovery that waited for a store, now that another is mounted."""
   list_line = []
   for entry in list(server.list_recovery_pending):
     store ,id ,need = entry
-    mount_destination = server.mount__find_store(store)
-    if mount_destination is None or any(server.mount__find_store(s) is None for s in need): continue
+    mount = server.mount__find_store(store)
+    if mount is None or any(server.mount__find_store(s) is None for s in need): continue
     server.list_recovery_pending.remove(entry)
-    list_line.append(recovery__one(server ,mount_destination ,id))
+    line ,outcome = recovery__one(server ,mount ,id)
+    list_line.append(line)
   return list_line

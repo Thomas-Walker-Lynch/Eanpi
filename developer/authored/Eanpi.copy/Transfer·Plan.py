@@ -132,6 +132,27 @@ class Entry:
     return stat.S_IFMT(self.st.st_mode)
 
 
+class Fact:
+  """What the plan records of an entry, for recovery to check the disk by,
+  and for an undo to give a moved entry back its owner and mode: its key,
+  kind, size, modification time, owner, group and mode. The change time is
+  not kept: the transfer's own renames and changes of owner set it."""
+  def __init__(self ,side ,path ,dev ,ino ,kind ,size ,mtime_ns ,uid ,gid ,mode):
+    self.side = side
+    self.path = path
+    self.key = (dev ,ino)
+    self.kind = kind
+    self.size = size
+    self.mtime_ns = mtime_ns
+    self.uid = uid
+    self.gid = gid
+    self.mode = mode
+
+def fact__of(side ,e):
+  st = e.st
+  return Fact(side ,e.path ,st.st_dev ,st.st_ino ,stat.S_IFMT(st.st_mode) ,st.st_size ,st.st_mtime_ns ,st.st_uid ,st.st_gid ,st.st_mode)
+
+
 class Placement:
 
   def __init__(self ,index ,source ,destination ,kind ,key_source ,is__replace=False ,key_replaced=None ,dict_mode=None):
@@ -181,6 +202,7 @@ class Plan:
     self.list_refusal = []
     self.list_entry_source = []         # (path ,key) of the closure in the source store
     self.list_entry_destination = []    # (path ,key) of the closure in the destination store
+    self.list_fact = []                 # a Fact for each entry of the closure, on both sides
     self.set_key_hold = set()
     self.space_needed = 0
     self.inode_needed = 0
@@ -314,6 +336,7 @@ class Maker:
       self.dict_index_source[e.path] = len(self.list_path_source)
       self.list_path_source.append(e.path)
       self.plan.list_entry_source.append((e.path ,e.key))
+      self.plan.list_fact.append(fact__of("source" ,e))
       mode = e.st.st_mode
       if e.st.st_uid != self.source.owner[0]:
         self.refuse("ownership" ,e.path ,f"owned by inside uid {e.st.st_uid}, not {self.source.owner[0]}")
@@ -346,6 +369,7 @@ class Maker:
     for e in list_entry:
       self.dict_entry_destination[e.path] = e
       self.plan.list_entry_destination.append((e.path ,e.key))
+      self.plan.list_fact.append(fact__of("destination" ,e))
       if is__mount_point(e ,self.destination): self.refuse("mount_point" ,e.path)
       if e.sx.is__immutable() or e.sx.is__append_only():
         self.refuse("immutable" ,e.path ,"immutable" if e.sx.is__immutable() else "append-only")

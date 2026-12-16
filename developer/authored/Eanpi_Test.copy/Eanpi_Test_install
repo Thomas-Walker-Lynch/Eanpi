@@ -1,0 +1,290 @@
+#!/usr/bin/python3 -I
+# -*- mode: python; coding: utf-8; python-indent-offset: 2; indent-tabs-mode: nil -*-
+"""
+Eanpi_Test_install - install the Eanpi_Test gate, through which Eanpi's Mount
+tests get the few privileged things they need, and nothing more.
+
+Run under root, by the administrator, from the project's promoted
+consumer/Eanpi_Test/, beside which consumer/Eanpi_Test__Gate/ holds the
+gate. It installs into /usr/local/lib/Eanpi_Test, owned by root and
+writable by no other account:
+
+  the guard, the interpreter and the rest of the Sandbox language, and the
+  stand-in program, from consumer/Eanpi_Test/
+  Man_In_Grey/   the modules of Man-In-Grey the guard and the interpreter
+                 import, from the project's dependency on Man-In-Grey
+  Eanpi_Test__Gate/Eanpi_Test__Gate·Sandbox
+                 the gate, setuid and setgid root, mode 6755
+
+A guard's constraints are the predicates at its top. With for <account>,
+they are written for that account: it alone can use the gate, its sandbox
+is this checkout's tester/scratchpad/sandbox, its temporary accounts take
+uids and gids from <first>, 65600 unless uid <first> is given, for 64
+numbers, none of which an account or group can already use, and it can have
+8 temporary accounts and 8 mounts at once. Without it, the constraints of
+the gate installed already are kept, and a first installation gets those
+the guard is promoted with, which refuse every account.
+
+Once Man-In-Grey's install-gate can take a gate from another project, it
+can do this work instead; until then the gate is installed beside a copy of
+the Man-In-Grey modules it needs, as Account-Tree installs its own.
+
+Whoever installs code that root runs can act as root, so installing is
+root's own work.
+
+Usage: Eanpi_Test_install <command> ...
+  help | -h | --help       print this message (also printed when given no arguments)
+  install [for <account> [uid <first>]]
+                           install the gate; with for, write its constraints
+  preview install [for <account> [uid <first>]]
+                           say what install would do; change nothing
+  remove                   remove the installation, when no temporary account is left
+
+Exit status: 0 when done, 1 when refused, 2 when given wrong arguments.
+"""
+
+import sys ,os
+sys.dont_write_bytecode = True
+
+import grp ,pwd ,shutil ,stat ,subprocess
+from pathlib import Path
+
+DIRPA__INSTALL = Path("/usr/local/lib/Eanpi_Test")
+DIRPA__SOURCE = Path(__file__).resolve().parent                       # consumer/Eanpi_Test
+DIRPA__REPO = DIRPA__SOURCE.parent.parent
+FPA__GATE_SOURCE = DIRPA__SOURCE.parent / "Eanpi_Test__Gate" / "Eanpi_Test__Gate·Sandbox"
+DIRPA__MAN_IN_GREY_SOURCE = DIRPA__REPO / "shared" / "project-dependency" / "Man-In-Grey" / "Man_In_Grey"
+DIRN__GATE = "Eanpi_Test__Gate"
+FILEN__GATE = "Eanpi_Test__Gate·Sandbox"
+FILEN__GUARD = "Sandbox·Guard.py"
+LIST__LANGUAGE_FILE = ("Sandbox·Language.py" ,"Sandbox·Guard.py" ,"Sandbox·GuardCheck.py" ,"Sandbox·Interpreter.py"
+                       ,"Sandbox·LibraryInstruction.py" ,"Sandbox·StandIn.py")
+LIST__MAN_IN_GREY_MODULE = ("Language.py" ,"Journal.py" ,"Guard.py" ,"Guard·WellFormed.py" ,"Guard·LibraryConstraint.py" ,"Interpreter.py")
+UID_FIRST = 65600   # above Account-Tree's system uids, 2000 to 59999, and systemd's, which end at 65519; below its container ranges
+UID_COUNT = 64
+COUNT_MAX = 8
+BEGIN ,END = "# constraints begin" ,"# constraints end"
+
+
+class Refused(Exception):
+  """The installation cannot go ahead."""
+
+
+# --------------------------------------------------------------------------------
+# checks
+
+def root_chain__problem(fsnodpa__checked):
+  "None when path and every directory above it are owned by root and writable by no other account"
+  for each in [fsnodpa__checked] + list(fsnodpa__checked.parents):
+    st = os.lstat(each)
+    if stat.S_ISLNK(st.st_mode):
+      return f"{each} is a symbolic link"
+    if st.st_uid != 0:
+      return f"{each} is owned by uid {st.st_uid}, not root"
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+      return f"{each} is writable by group or other accounts"
+  return None
+
+def is__nosuid(dirpa):
+  return bool(os.statvfs(dirpa).f_flag & os.ST_NOSUID)
+
+def uid_range__problem(uid_range):
+  "None when no account or group uses a number of the range, but this gate's temporary accounts"
+  for number in uid_range:
+    for lookup ,what in ((pwd.getpwuid ,"account") ,(grp.getgrgid ,"group")):
+      try:
+        name = lookup(number)[0]
+      except KeyError:
+        continue
+      if not name.startswith("eanpi_test_"):
+        return f"the {what} {name} has the number {number}, in the range for temporary accounts; give another with uid <first>"
+  return None
+
+
+# --------------------------------------------------------------------------------
+# constraints
+
+def section_bound(text ,where):
+  list__line = text.splitlines()
+  if list__line.count(BEGIN) != 1 or list__line.count(END) != 1 or list__line.index(BEGIN) > list__line.index(END):
+    raise Refused(f"{where} does not hold the marks '{BEGIN}' and '{END}', once each and in that order")
+  return list__line ,list__line.index(BEGIN) ,list__line.index(END)
+
+def constraint_of(text ,where):
+  list__line ,begin ,end = section_bound(text ,where)
+  return "\n".join(list__line[begin + 1:end]).strip("\n") + "\n"
+
+def with_constraint(text ,where ,constraint):
+  list__line ,begin ,end = section_bound(text ,where)
+  return "\n".join(list__line[:begin + 1] + ["" ,constraint.strip("\n") ,""] + list__line[end:]) + "\n"
+
+def constraint__for(account ,dirpa__sandbox ,uid_first):
+  "the constraints for one account and its sandbox"
+  return f'''
+def is__allowed_account(user_name):
+  return user_name == {account!r}
+
+def dirp__sandbox(user_name):
+  return {str(dirpa__sandbox)!r} if user_name == {account!r} else None
+
+def uid_range__temporary():
+  return range({uid_first} ,{uid_first + UID_COUNT})
+
+def count_max__account():
+  return {COUNT_MAX}
+
+def count_max__mount():
+  return {COUNT_MAX}
+'''
+
+
+# --------------------------------------------------------------------------------
+# installing
+
+def list__install(constraint):
+  """What is to be installed: (path in the install directory ,source ,mode ,text),
+  text the guard's text with its constraints, None for a file copied as it is."""
+  result = []
+  for name in LIST__LANGUAGE_FILE:
+    source = DIRPA__SOURCE / name
+    text = None
+    if name == FILEN__GUARD:
+      text = with_constraint(source.read_text(encoding="utf-8") ,source ,constraint)
+    result.append((name ,source ,0o755 if os.access(source ,os.X_OK) else 0o644 ,text))
+  for name in LIST__MAN_IN_GREY_MODULE:
+    result.append((f"Man_In_Grey/{name}" ,DIRPA__MAN_IN_GREY_SOURCE / name ,0o644 ,None))
+  result.append((f"{DIRN__GATE}/{FILEN__GATE}" ,FPA__GATE_SOURCE ,0o6755 ,None))
+  return result
+
+def plan(account=None ,uid_first=UID_FIRST):
+  """
+  What install would do, as (list__install ,list__line), after the checks.
+  Raises Refused.
+  """
+  if os.geteuid() != 0:
+    raise Refused("Eanpi_Test_install is run under root")
+  for name in LIST__LANGUAGE_FILE:
+    if not (DIRPA__SOURCE / name).is_file():
+      raise Refused(f"no {DIRPA__SOURCE / name}; in the developer role, build and promote")
+  if not FPA__GATE_SOURCE.is_file():
+    raise Refused(f"no gate {FPA__GATE_SOURCE}; in the developer role, build and promote the Eanpi_Test__Gate namespace")
+  for name in LIST__MAN_IN_GREY_MODULE:
+    if not (DIRPA__MAN_IN_GREY_SOURCE / name).is_file():
+      raise Refused(f"no {DIRPA__MAN_IN_GREY_SOURCE / name}; link Man-In-Grey's consumer/ as shared/project-dependency/Man-In-Grey")
+  problem = root_chain__problem(DIRPA__INSTALL.parent)
+  if problem:
+    raise Refused(problem)
+  if is__nosuid(DIRPA__INSTALL.parent):
+    raise Refused(f"{DIRPA__INSTALL.parent} is on a file system mounted nosuid, where the gate would not run with root's rights")
+  list__line = []
+  if account is not None:
+    try:
+      pwd.getpwnam(account)
+    except KeyError:
+      raise Refused(f"there is no account {account!r}")
+    uid_range = range(uid_first ,uid_first + UID_COUNT)
+    if uid_first < 1000 or 65534 in uid_range or uid_range.stop > 1 << 31:
+      raise Refused(f"uid {uid_first}: the range is to lie from 1000 up, short of 65534")
+    problem = uid_range__problem(uid_range)
+    if problem:
+      raise Refused(problem)
+    dirpa__sandbox = (DIRPA__REPO / "tester" / "scratchpad").resolve() / "sandbox"
+    constraint = constraint__for(account ,dirpa__sandbox ,uid_first)
+    list__line.append(f"constraints: {account} alone, sandbox {dirpa__sandbox}, uids {uid_first} to {uid_first + UID_COUNT - 1}")
+  else:
+    installed = DIRPA__INSTALL / FILEN__GUARD
+    if installed.is_file() and not installed.is_symlink():
+      constraint = constraint_of(installed.read_text(encoding="utf-8") ,installed)
+      list__line.append(f"constraints: kept from {installed}")
+    else:
+      constraint = constraint_of((DIRPA__SOURCE / FILEN__GUARD).read_text(encoding="utf-8") ,DIRPA__SOURCE / FILEN__GUARD)
+      list__line.append("constraints: as promoted, refusing every account; install for <account> to allow one")
+  list__item = list__install(constraint)
+  for target ,source ,mode ,text in list__item:
+    list__line.append(f"{target}  mode {mode:o}  from {source}")
+  return list__item ,list__line
+
+def file__install(target ,source ,mode ,text):
+  "puts one file in place through a temporary file beside it, owned by root; chown before chmod, which a setuid bit needs"
+  if target.parent != DIRPA__INSTALL:
+    target.parent.mkdir(mode=0o755 ,exist_ok=True)
+    os.chown(target.parent ,0 ,0)
+    os.chmod(target.parent ,0o755)
+  tmp = target.with_name(f".{target.name}.install.{os.getpid()}")
+  if text is None:
+    shutil.copyfile(source ,tmp ,follow_symlinks=True)
+  else:
+    tmp.write_text(text ,encoding="utf-8")
+  os.chown(tmp ,0 ,0)
+  os.chmod(tmp ,mode)
+  os.rename(tmp ,target)
+
+def install(list__item):
+  "installs what plan gave; returns the gate's flags, as root sees them"
+  DIRPA__INSTALL.mkdir(mode=0o755 ,exist_ok=True)
+  os.chown(DIRPA__INSTALL ,0 ,0)
+  os.chmod(DIRPA__INSTALL ,0o755)
+  for target ,source ,mode ,text in list__item:
+    file__install(DIRPA__INSTALL / target ,source ,mode ,text)
+  problem = root_chain__problem(DIRPA__INSTALL / DIRN__GATE / FILEN__GATE)
+  if problem:
+    raise Refused(problem)
+  result = subprocess.run([str(DIRPA__INSTALL / DIRN__GATE / FILEN__GATE) ,"flags"] ,capture_output=True ,text=True ,env={"PATH": "/usr/bin:/bin"})
+  return result.stdout
+
+def remove():
+  "removes the installation; refused while a temporary account is left"
+  if os.geteuid() != 0:
+    raise Refused("Eanpi_Test_install is run under root")
+  list__left = [e.pw_name for e in pwd.getpwall() if e.pw_name.startswith("eanpi_test_")]
+  if list__left:
+    raise Refused(f"temporary accounts are left: {', '.join(list__left)}; the account that made them runs Eanpi_Test_sandbox clear first")
+  if DIRPA__INSTALL.exists():
+    shutil.rmtree(DIRPA__INSTALL)
+
+
+# --------------------------------------------------------------------------------
+# command line
+
+def print_help():
+  print(__doc__.strip())
+  return 0
+
+def CLI(argv=None):
+  argv = sys.argv[1:] if argv is None else argv
+  if not argv or argv[0] in ("help" ,"-h" ,"--help"): return print_help()
+  is__preview = argv[0] == "preview"
+  if is__preview: argv = argv[1:]
+  try:
+    if argv == ["remove"] and not is__preview:
+      remove()
+      print(f"Eanpi_Test_install: removed {DIRPA__INSTALL}")
+      return 0
+    if not argv or argv[0] != "install":
+      print("Error: install [for <account> [uid <first>]], preview install ..., or remove; run Eanpi_Test_install for its usage" ,file=sys.stderr)
+      return 2
+    rest = argv[1:]
+    account ,uid_first = None ,UID_FIRST
+    if rest[:1] == ["for"] and len(rest) >= 2:
+      account ,rest = rest[1] ,rest[2:]
+      if rest[:1] == ["uid"] and len(rest) == 2 and rest[1].isdigit():
+        uid_first ,rest = int(rest[1]) ,[]
+    if rest:
+      print("Error: install [for <account> [uid <first>]]" ,file=sys.stderr)
+      return 2
+    list__item ,list__line = plan(account ,uid_first)
+    for line in list__line:
+      print(f"  {'would install' if is__preview else 'install'}  {line}" if not line.startswith("constraints") else f"  {line}")
+    if is__preview:
+      return 0
+    flags = install(list__item)
+    print(f"Eanpi_Test_install: installed {DIRPA__INSTALL}; the gate's flags, as root sees them:")
+    sys.stdout.write(flags)
+    return 0
+  except Refused as error:
+    print(f"Eanpi_Test_install: refused: {error}" ,file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+  sys.exit(CLI())

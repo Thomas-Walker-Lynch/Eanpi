@@ -2,18 +2,20 @@
 """
 Fixture
 
-What Eanpi's tests share: a temporary place holding stores and work
-directories, mounts made with a ChannelRecord in place of FUSE, a Client
+What Eanpi's tests share: a temporary place holding storages, stores and
+mount points, mounts made with a ChannelRecord in place of FUSE, a Client
 that packs requests as the kernel does and reads the replies, and, for the
-tests with a mount, a check for root and /dev/fuse, and children run under
-another uid. Not a test: test_all runs only what list_test.txt names.
+tests with a mount, a Sandbox: FUSE mounts, temporary accounts and stand-ins
+under them, from the Eanpi_Test gate. Not a test: test_all runs only what
+list_test.txt names.
 
-Ids: the inside owner is the account the tests run under, so the tests that
-mount nothing run under any account. The outside ids presented through a
-mount are OUTSIDE_UID and OUTSIDE_GID.
+Ids: the inside owner is the account the tests run under, so every test runs
+under any account the gate allows. The outside ids presented through a
+ChannelRecord mount are OUTSIDE_UID and OUTSIDE_GID; through a FUSE mount,
+those of the temporary accounts the test makes.
 """
 
-import os ,sys ,stat ,errno ,shutil ,tempfile ,subprocess ,importlib
+import os ,sys ,stat ,errno ,shutil ,tempfile ,importlib
 
 import Mosaic
 import Protocol as P
@@ -34,29 +36,52 @@ def map_gid():
   return [(os.getegid() ,OUTSIDE_GID ,1)]
 
 
-class Place:
-  """A temporary directory, removed by close, holding stores and work
-  directories on one file system, and mount points."""
+PATH_ACCOUNT_DATA = ("home" ,"Account-Tree" ,"account-data")
 
-  def __init__(self ,name="Eanpi_test"):
-    self.base = tempfile.mkdtemp(prefix=name + "_")
+def storage__layout(root):
+  """Gives a directory the layout of an Account-Tree storage: home/Account-Tree/
+  account-data/ under it. The transfer directory beside account-data is made
+  by the first mount."""
+  path = root
+  for part in PATH_ACCOUNT_DATA:
+    path = os.path.join(path ,part)
+    os.mkdir(path)
+    os.chmod(path ,0o755)
+
+
+class Place:
+  """A temporary directory, removed by close, holding storages laid out as
+  Account-Tree's are, on one file system, and mount points. The storage
+  'data' is made at once; others with storage__make."""
+
+  def __init__(self ,name="Eanpi_test" ,dirpa=None):
+    """dirpa, where the place is made; the system's temporary directory when None."""
+    self.base = tempfile.mkdtemp(prefix=name + "_" ,dir=dirpa)
     os.chmod(self.base ,0o755)
     os.mkdir(os.path.join(self.base ,"data") ,0o700)
+    storage__layout(os.path.join(self.base ,"data"))
     self.list_target = []
 
   def path(self ,*part):
     return os.path.join(self.base ,*part)
 
-  def store__make(self ,name ,mode=0o755):
-    path = self.path("data" ,name)
+  def storage__make(self ,name):
+    """Another storage, at the top of the place. Returns its root."""
+    root = self.path(name)
+    os.mkdir(root ,0o700)
+    storage__layout(root)
+    return root
+
+  def storage(self ,name="data"):
+    return self.path(name)
+
+  def store__path(self ,name ,storage="data"):
+    return os.path.join(self.storage(storage) ,*PATH_ACCOUNT_DATA ,name)
+
+  def store__make(self ,name ,mode=0o755 ,storage="data"):
+    path = self.store__path(name ,storage)
     os.mkdir(path)
     os.chmod(path ,mode)
-    return path
-
-  def work__make(self ,name):
-    path = self.path("data" ,name)
-    os.mkdir(path ,0o700)
-    os.chmod(path ,0o700)
     return path
 
   def target__make(self ,name):
@@ -67,35 +92,39 @@ class Place:
     return path
 
   def close(self):
-    for target in self.list_target:
-      subprocess.run(["umount" ,"-l" ,target] ,stdout=subprocess.DEVNULL ,stderr=subprocess.DEVNULL)
     shutil.rmtree(self.base ,ignore_errors=True)
 
 
-def mount__record(place ,name ,server=None ,owner_inside=None ,outside=None ,is__existing=False):
-  """A mount of the store named name, made with a ChannelRecord, and served
-  by server when one is given; the store and its work directory are made
+def mount__record(place ,name ,server=None ,owner_inside=None ,outside=None ,is__existing=False ,storage="data" ,continuity="new"):
+  """A mount of the store named name on the place's storage, made with a
+  ChannelRecord, and served by server when one is given; the store is made
   unless is__existing. owner_inside (uid ,gid) defaults to the account the
   test runs under, mapped to outside (uid ,gid), by default OUTSIDE_UID and
   OUTSIDE_GID. Returns (mount ,channel ,store path)."""
   owner_inside = owner_inside or owner()
   outside = outside or (OUTSIDE_UID ,OUTSIDE_GID)
   if is__existing:
-    store ,work = place.path("data" ,name) ,place.path("data" ,"work_" + name)
+    store = place.store__path(name ,storage)
   else:
-    store = place.store__make(name)
-    work = place.work__make("work_" + name)
+    store = place.store__make(name ,storage=storage)
     if owner_inside != owner(): os.chown(store ,*owner_inside)
   uid_map = [(owner_inside[0] ,outside[0] ,1)]
   gid_map = [(owner_inside[1] ,outside[1] ,1)]
   channel = Mount.ChannelRecord()
   target = place.path("target_" + name)
   if server is not None:
-    server.mount__make(store ,target ,owner_inside ,uid_map ,gid_map ,work ,channel=channel)
+    server.mount__make(store ,target ,owner_inside ,uid_map ,gid_map ,place.storage(storage) ,channel=channel ,continuity=continuity)
     mount = server.mount__find(target)
   else:
-    mount = Mount.make(store ,target ,owner_inside ,uid_map ,gid_map ,work ,channel=channel)
+    mount = Mount.make(store ,target ,owner_inside ,uid_map ,gid_map ,place.storage(storage) ,channel=channel ,continuity=continuity)
   return mount ,channel ,store
+
+def is__clean(mount):
+  """True when the mount's storage has an empty stage and no open transfer."""
+  Record = module("Transfer·Record")
+  if os.listdir(f"/proc/self/fd/{mount.fd_stage}") != []: return False
+  with Record.open(mount.filep_record) as record:
+    return record.list__open() == []
 
 def tree__write(root ,dict_entry ,owner_inside=None):
   """Makes entries under root: path -> bytes for a file, None for a
@@ -131,11 +160,6 @@ def tree__read(root):
         with open(full ,"rb") as f: result[relative] = ("file" ,f.read() ,stat.S_IMODE(st.st_mode))
       else: result[relative] = ("other" ,None ,stat.S_IMODE(st.st_mode))
   return result
-
-def root__problem():
-  """None when the test runs under root; otherwise why not."""
-  return None if os.geteuid() == 0 else "needs root"
-
 
 class Client:
   """Speaks to a server's dispatch as the kernel would, for one mount."""
@@ -239,10 +263,37 @@ class Client:
 # ----------------------------------------
 # tests with a mount
 
+def gate():
+  """The gate's client, Sandbox·Client, from consumer/Eanpi_Test; imported
+  when first used, so the tests without a mount need neither it nor
+  Man-In-Grey."""
+  return importlib.import_module("Sandbox·Client")
+
+def dirpa__sandbox():
+  """The sandbox, tester/scratchpad/sandbox, by its real path, as the gate
+  knows it: every mount the gate makes is in it, and every file a stand-in
+  touches is beneath it. Made when absent."""
+  path = os.path.join(os.path.realpath(os.path.join(os.environ["REPO_HOME"] ,"tester" ,"scratchpad")) ,"sandbox")
+  if not os.path.isdir(path):
+    os.mkdir(path ,0o755)
+    os.chmod(path ,0o755)
+  return path
+
 def mount__problem():
-  """None when the tests with a mount can run here; otherwise why not."""
-  if os.geteuid() != 0: return "needs root"
-  if not os.path.exists("/dev/fuse"): return "needs /dev/fuse"
+  """None when the tests with a mount can run here; otherwise why not: no
+  /dev/fuse, no gate installed, or a gate that refuses this account. The
+  gate is asked to clear the sandbox, which a test with a mount does first."""
+  try:
+    Gate = gate()
+  except ImportError as e:
+    return f"the gate's client does not import ({e}); Man-In-Grey.init puts Man-In-Grey on PYTHONPATH, and the tester's setup consumer/Eanpi_Test"
+  problem = Gate.gate__problem()
+  if problem: return problem
+  try:
+    dirpa__sandbox()
+    Gate.sandbox__clear()
+  except (Gate.GateError ,OSError) as e:
+    return f"the Eanpi_Test gate cannot be used: {e}"
   return None
 
 def not_run(test_name ,why):
@@ -250,19 +301,79 @@ def not_run(test_name ,why):
   Mosaic.Logger.message(test_name ,f"not run: {why}")
   return False
 
-def child__run(code ,uid=OUTSIDE_UID ,gid=OUTSIDE_GID ,groups=None ,wait=True ,timeout=30 ,is__stdin=False):
-  """Runs Python code in a child under uid and gid, umask 022, with its
-  output captured. Returns the CompletedProcess, or the Popen when not
-  wait; is__stdin gives a Popen a pipe on its stdin."""
-  def prepare():
-    os.setgroups(groups if groups is not None else [gid])
-    os.setgid(gid)
-    os.setuid(uid)
-    os.umask(0o022)
-  argv = [sys.executable ,"-I" ,"-c" ,code]
-  if not wait:
-    return subprocess.Popen(argv ,preexec_fn=prepare ,stdin=subprocess.PIPE if is__stdin else subprocess.DEVNULL ,stdout=subprocess.PIPE ,stderr=subprocess.PIPE ,text=True)
-  return subprocess.run(argv ,preexec_fn=prepare ,stdin=subprocess.DEVNULL ,capture_output=True ,text=True ,timeout=timeout)
+
+class GateFuse:
+  """The kernel's side of mounts, for a server under test: the gate makes
+  each mount in the sandbox ahead, with point(), and mount hands the server
+  the /dev/fuse descriptor of the one at the mount's mount point; unmount
+  asks the gate to end it."""
+
+  def __init__(self ,dict_fd=None):
+    self.dict_fd = dict(dict_fd or {})   # mount point, bytes -> /dev/fuse descriptor
+
+  def point(self):
+    """A new mount from the gate. Returns its mount point."""
+    made = gate().sandbox__mount()
+    self.dict_fd[os.fsencode(made["path"])] = made["fuse"]
+    return made["path"]
+
+  def mount(self ,mount):
+    fd = self.dict_fd.pop(bytes(mount.target) ,None)
+    if fd is None:
+      raise OSError(errno.EPERM ,f"the gate made no mount at {os.fsdecode(mount.target)}")
+    return fd
+
+  def unmount(self ,target ,flags=0):
+    try:
+      gate().sandbox__unmount(os.fsdecode(target))
+    except gate().GateError as e:
+      raise OSError(errno.EPERM ,str(e))
+
+  def close(self):
+    for fd in self.dict_fd.values():
+      os.close(fd)
+    self.dict_fd = {}
+
+
+class Sandbox:
+  """What a test with a mount works in: a place in the sandbox, mounts made
+  by the gate, temporary accounts and stand-ins under them. The gate's
+  sandbox clear is run when it is made and when it is closed, killing the
+  stand-ins and their workers, ending the mounts and deleting the accounts."""
+
+  def __init__(self ,name="Eanpi_test"):
+    self.dirpa = dirpa__sandbox()
+    gate().sandbox__clear()
+    self.place = Place(name ,self.dirpa)
+    self.fuse = GateFuse()
+    self.list_stand_in = []
+
+  def account(self ,join=None):
+    """A temporary account, {name ,uid ,gid}; given join, a temporary
+    account's dict, it joins that account's group."""
+    return gate().account__make(join["name"] if join is not None else None)
+
+  def stand_in(self ,account):
+    """A stand-in under a temporary account."""
+    result = gate().account__stand_in(account["name"] ,self.dirpa)
+    self.list_stand_in.append(result)
+    return result
+
+  def close(self):
+    for each in self.list_stand_in:
+      try:
+        each.close()
+      except OSError:
+        pass
+    self.fuse.close()
+    try:
+      gate().sandbox__clear()
+    finally:
+      self.place.close()
+
+def answer__errno(answer):
+  """The name of the error a stand-in's answer carries, or "ok"."""
+  return gate().errno_of(answer) or "ok"
 
 def module(name):
   """A module of Eanpi whose name holds a middle dot, such as Transfer·Plan."""
@@ -282,14 +393,15 @@ class ServerRunning:
   """A server running its loop and control socket on a thread of this
   process, so a test can give a transfer a hook."""
 
-  def __init__(self ,place ,uid_admin=0):
-    """uid_admin is the server's test argument: the uid its control socket
-    takes as the administrator's."""
+  def __init__(self ,place ,uid_admin=0 ,fuse=None):
+    """uid_admin and fuse are the server's test arguments: the uid its
+    control socket takes as the administrator's, and the kernel's side of
+    its mounts, a GateFuse for a test with a mount."""
     import threading
     self.place = place
     os.mkdir(place.path("run") ,0o700)
     self.filepa_socket = place.path("run" ,"control.sock")
-    self.server = Server.Server()
+    self.server = Server.Server(fuse=fuse)
     self.thread = threading.Thread(target=self.server.run ,args=(self.filepa_socket ,uid_admin) ,daemon=True)
     self.thread.start()
     import time
@@ -297,13 +409,14 @@ class ServerRunning:
       if os.path.exists(self.filepa_socket) and self.server.thread_reader is not None: break
       time.sleep(0.02)
 
-  def mount(self ,name ,owner_inside ,outside ,mode=0o755):
-    """Mounts a new store named name through FUSE. Returns (target ,store)."""
-    store = self.place.store__make(name ,mode)
-    os.chown(store ,*owner_inside)
-    work = self.place.work__make("work_" + name)
-    target = self.place.target__make("mount_" + name)
-    self.server.mount__make(store ,target ,owner_inside ,[(owner_inside[0] ,outside[0] ,1)] ,[(owner_inside[1] ,outside[1] ,1)] ,work)
+  def mount(self ,name ,owner_inside ,outside ,mode=0o755 ,storage="data"):
+    """Mounts a new store named name, on the place's storage, through FUSE,
+    at a mount point the server's GateFuse has the gate make. Returns
+    (target ,store)."""
+    store = self.place.store__make(name ,mode ,storage)
+    if tuple(owner_inside) != owner(): os.chown(store ,*owner_inside)
+    target = self.server.fuse.point()
+    self.server.mount__make(store ,target ,owner_inside ,[(owner_inside[0] ,outside[0] ,1)] ,[(owner_inside[1] ,outside[1] ,1)] ,self.place.storage(storage))
     return target ,store
 
   def stop(self):

@@ -128,7 +128,7 @@
             <li>data <RT·code>fd=&lt;descriptor&gt;,rootmode=40000,user_id=0,group_id=0,allow_other,default_permissions</RT·code>. <RT·code>allow_other</RT·code> lets every account reach the mount, and <RT·code>default_permissions</RT·code> has the kernel check permission bits before a request reaches the server; see Permission.</li>
           </ol>
           <p>
-            The server then answers the kernel's <RT·code>INIT</RT·code>. A mount is given its store, its mount point, its owner, its id maps for uids and for gids, the root of the storage the store is on, and the continuity Account-Tree's attach found for that storage: new, forward, backwards, sideways or unrelated. The server opens the store's root as an <RT·code>O_PATH</RT·code> descriptor and keeps it. It finds the storage's transfer directory, makes it when absent, and refuses the mount when the directory is not root's with mode 0700, or not on the store's file system, by device number, reached through the same mount, since a rename between the stage and the store must work. A mount point that already has a mount is refused; a dead Eanpi mount, left by a server that died, is ended with <RT·code>umount -l</RT·code> first. Root's is checked as the server's own uid, which in use is root's, so that the tests that mount nothing run under any account.
+            The server then answers the kernel's <RT·code>INIT</RT·code>. A mount is given its store, its mount point, its owner, its id maps for uids and for gids, the root of the storage the store is on, and the continuity Account-Tree's attach found for that storage: new, forward, backwards, sideways or unrelated. The server opens the store's root as an <RT·code>O_PATH</RT·code> descriptor and keeps it. It finds the storage's transfer directory, makes it when absent, and refuses the mount when the directory is not root's with mode 0700, or not on the store's file system, by device number, reached through the same mount, since a rename between the stage and the store must work. A mount point that already has a mount is refused; a dead Eanpi mount, left by a server that died, is ended with <RT·code>umount -l</RT·code> first. Root's is checked as the server's own uid, which in use is root's, so that the tests run under any account. The kernel's side, making the mount and ending it, is done through the server's <RT·code>fuse</RT·code>, a test argument: the system calls in use, and in a test the mounts the <RT·code>Eanpi_Test</RT·code> gate made, as <RT·code>document/design_test-sandbox.html</RT·code> says.
           </p>
           <p>
             Before the mount is served, the server recovers each transfer the storage's record or the system record leaves unfinished that involves the store; see Recovery. A store a transfer involves is not served until that transfer is finished, undone, or decided by a person.
@@ -271,7 +271,7 @@
             A transfer is given:
           </p>
           <ol>
-            <li>an id, from the transfer's row in the system record, made by Account-Tree's interpreter when the transfer is queued, of letters, digits, <RT·code>.</RT·code>, <RT·code>_</RT·code> and <RT·code>-</RT·code>; the stage and the storage records use it;</li>
+            <li>an id, of letters, digits, <RT·code>.</RT·code>, <RT·code>_</RT·code> and <RT·code>-</RT·code>, given by the caller, and once the system record exists, its row there, made by Account-Tree's interpreter when the transfer is queued; the stage and the storage records use it;</li>
             <li>the account asking, as Account-Tree's gate found it, recorded with the transfer;</li>
             <li>the operation, <RT·code>copy</RT·code> or <RT·code>move</RT·code>;</li>
             <li>the items, each a path relative to the root of the source mount; all items come from one source mount, and can come from several of its directories;</li>
@@ -349,7 +349,7 @@
             Inside a store no placeholder is needed to keep a name from being taken while it is empty: no account reaches the store but through the server, and every request on the names involved is held. The stage is <RT·code>stage/&lt;transfer id&gt;/</RT·code> in the destination storage's transfer directory, on the destination's file system.
           </p>
           <p>
-            The plan records, for each entry of the closure, its device and inode numbers, size, modification time, change time, owner, group and mode, before anything changes. The work then has three phases, each recorded in the storage records as it ends:
+            The plan records, for each entry of the closure, its device and inode numbers, kind, size, modification time, owner, group and mode, before anything changes. The work then has three phases, each recorded in the storage records as it ends:
           </p>
           <ol>
             <li>
@@ -378,35 +378,39 @@
           <RT·section id="sec-system-record">
             <RT·name>System record</RT·name>
             <p>
-              <RT·code>/var/lib/Account-Tree/Eanpi.sqlite3</RT·code>, root's, mode 0600: the server's database, one for the system, beside Account-Tree's system database. Its tables:
+              <RT·code>/var/lib/Account-Tree/Eanpi.sqlite3</RT·code>, root's, mode 0600: the server's database, one for the system, beside Account-Tree's system database. It comes with the integration into Account-Tree, where the <RT·code>File transfer</RT·code> window's queue is made; until then the control socket's <RT·code>transfer</RT·code> is given the whole request, and the storage records alone are kept. Its tables are to be:
             </p>
             <ol>
               <li><RT·code>transfer</RT·code> : one row for each transfer: its id, the account asking, the operation, the collision option and merge choice, the source and destination, each as a storage's database uuid and a path, its place in the queue, its state, <RT·code>queued</RT·code>, <RT·code>running</RT·code>, <RT·code>done</RT·code>, <RT·code>refused</RT·code>, <RT·code>cancelled</RT·code>, <RT·code>interrupted</RT·code> or <RT·code>waiting_person</RT·code>, and its times, in UTC.</li>
               <li><RT·code>transfer_item</RT·code> : the items of each transfer, by transfer id and order.</li>
-              <li><RT·code>transfer_log</RT·code> : one row for each event of each transfer, by transfer id and a series number: the time, the event, and a line for a person. The journal of earlier designs is this table.</li>
+              <li><RT·code>transfer_log</RT·code> : one row for each event of each transfer, by transfer id and a series number: the time, the event, and a line for a person.</li>
               <li><RT·code>transfer_result</RT·code> : what a transfer that ended reports, one row for each entry placed, dropped, left, link reported or bit cleared, as Result lists them.</li>
             </ol>
           </RT·section>
           <RT·section id="sec-storage-record">
             <RT·name>Storage record</RT·name>
             <p>
-              <RT·code>record.sqlite3</RT·code> in each storage's transfer directory, root's, mode 0600: that storage's side of each transfer that involves it, so that its side travels with it. A storage pulled out and plugged into another system carries what that system needs to finish or undo its side. Its tables:
+              <RT·code>record.sqlite3</RT·code> in each storage's transfer directory, root's, mode 0600, made by the first mount of the storage: that storage's side of each transfer that involves it, so that its side travels with it. A storage pulled out and plugged into another system carries what that system needs to finish or undo its side. A transfer within one storage writes its record once, as part <RT·code>both</RT·code>; one between two storages writes the whole plan into each, as part <RT·code>destination</RT·code> and part <RT·code>source</RT·code>. <RT·code>Transfer·Record.py</RT·code> keeps it. Its tables:
             </p>
             <ol>
-              <li><RT·code>transfer</RT·code> : one row for each transfer involving the storage: the id, the system uuid of the system it was made on, the storage's part, <RT·code>source</RT·code>, <RT·code>destination</RT·code> or both, the other storage's database uuid, and the state: <RT·code>planned</RT·code>, <RT·code>staged</RT·code>, <RT·code>placed</RT·code>, <RT·code>committed</RT·code>, <RT·code>finished</RT·code> or <RT·code>undone</RT·code>.</li>
-              <li><RT·code>placement</RT·code> : one row for each entry the storage's part acts on: its path at the source, in the stage and at the destination, its kind, and what the plan recorded of it, its device and inode numbers, size, modification time, change time, owner, group and mode; and for an entry it replaces, the same of that entry.</li>
-              <li><RT·code>transfer_log</RT·code> : as in the system record, for this storage's side.</li>
+              <li><RT·code>transfer</RT·code> : one row for each transfer: its id, its part, the operation, the source and destination mounts and destination directory, the collision option and merge choice, the two stores and the two storages' roots, the destination's owner, whether the stores share a file system, its state, the reason it waits for a person when it does, and its times, in UTC. The state is <RT·code>planned</RT·code>, <RT·code>staged</RT·code>, <RT·code>placed</RT·code>, <RT·code>committed</RT·code>, <RT·code>finished</RT·code>, <RT·code>undone</RT·code> or <RT·code>kept</RT·code>.</li>
+              <li><RT·code>transfer_item</RT·code> : the items, in order.</li>
+              <li><RT·code>placement</RT·code> : one row for each placement: its number, its source and destination paths, its kind, the source's device and inode numbers, whether it replaces an entry, and that entry's device and inode numbers.</li>
+              <li><RT·code>placement_mode</RT·code> : the mode a placement gives each entry below it, where the plan sets one.</li>
+              <li><RT·code>entry</RT·code> : one row for each entry of the closure, on either side: its path, device and inode numbers, kind, size, modification time, owner, group and mode, as the plan found them.</li>
+              <li><RT·code>plan_path</RT·code> : the plan's lists of paths a move deletes or passes over: links the destination has already, source directories a merge empties, items dropped, and entries a merge left.</li>
+              <li><RT·code>transfer_log</RT·code> : one row for each event, by a series number: the time, the event, and a line for a person.</li>
             </ol>
           </RT·section>
           <RT·section id="sec-commit-between-two-storages">
             <RT·name>Commit between two storages</RT·name>
             <p>
-              A transfer within one storage has one storage record, and its point of no return is one write. A transfer between two storages has two, on two devices that cannot be written in one step, so the point of no return is written in an order that loses nothing whichever write is the last made: the system record, then the destination's storage record, then the source's.
+              A transfer within one storage has one storage record, and each state is one write. A transfer between two storages has two, on two devices that cannot be written in one step, so each state is written to the destination's record first, then the source's; once the system record exists, it is written before both. A source is then never told more than its destination.
             </p>
             <ol>
-              <li>A destination with <RT·code>committed</RT·code> finishes its side alone, wherever it is next plugged in: its items stay, and the entries they replaced are deleted.</li>
-              <li>A source with <RT·code>committed</RT·code> finishes its side alone: a move's source items are deleted. It is written last, so its items are never deleted while the destination could still undo.</li>
-              <li>A source without <RT·code>committed</RT·code> whose transfer the destination or the system record shows committed is in doubt. Its items are kept, and the person decides; see Recovery. At worst the files are then in both places, and never in neither.</li>
+              <li>With both storages present, recovery goes by the further of the two records, and brings the other into line: a transfer the destination recorded <RT·code>committed</RT·code> is finished, though the source recorded only <RT·code>placed</RT·code>.</li>
+              <li>A transfer needs both its stores to be recovered; one whose other store is not mounted waits for it, and the server's status names the store.</li>
+              <li>A source whose transfer its destination shows committed, while the destination is away, is in doubt. Its items are kept until the destination is mounted again. At worst the files are then in both places, and never in neither.</li>
             </ol>
           </RT·section>
         </RT·section>
@@ -414,7 +418,7 @@
         <RT·section id="sec-recovery">
           <RT·name>Recovery</RT·name>
           <p>
-            When a mount is made, before it is served, the server finds each transfer that the storage's record leaves unfinished, or that the system record leaves unfinished and that involves this storage. A power cut or a pulled drive leaves the disk in a state the record can only partly know, so recovery verifies before it acts: it finds each entry of the transfer where the record says it can be, at its source, in the stage or at its destination, by its device and inode numbers, and compares its size, modification time and change time with what the plan recorded. The change time is set by the kernel on every change to an entry, of its contents or its attributes, and cannot be set from user space, so a change made by any route, on any system, shows.
+            When a mount is made, before it is served, the server finds each transfer that the storage's record leaves unfinished, or that the system record leaves unfinished and that involves this storage. A power cut or a pulled drive leaves the disk in a state the record can only partly know, so recovery verifies before it acts: it finds each entry of the transfer where the record says it can be, at its source, in the stage or at its destination, by its device and inode numbers, and compares it with what the plan recorded: its kind; for a file, its size; for any entry but a directory, its modification time; and, where the transfer keeps the inode, a move within one file system or an entry it replaces, its device and inode numbers. The change time is not compared: the transfer's own renames and changes of owner set it, so it cannot tell the transfer's work from another's. The modification time the transfer keeps, on every copy and every rename, so a change to a file's contents by another, on any system, shows as a new modification time or size. A directory's own times are not compared, as moving an entry into or out of it changes them.
           </p>
           <p>
             Recovery decides alone when the disk agrees with the record, every storage the transfer involves is present, and Account-Tree's attach found the storage forward or new:
@@ -424,7 +428,7 @@
             <li>with <RT·code>committed</RT·code>, it finishes it.</li>
           </ol>
           <p>
-            Otherwise the transfer's state becomes <RT·code>waiting_person</RT·code>, the stores it involves are not served, and the person decides, in Account-Tree's <RT·code>File system recover</RT·code> panel, through the gate. This is when: an entry has changed outside the transaction, or is not where the record says it can be; a storage the transfer involves is not plugged in; a source is in doubt, as Commit between two storages says; or attach found the storage backwards, sideways or unrelated, an older copy or a branch, whose record describes a past state. The panel offers only what can still be done:
+            Otherwise the transfer waits for a person: the record keeps the reason, the mount of a store it involves is refused with <RT·code>EBUSY</RT·code>, naming the transfer, so the store is not served, and the person decides, in Account-Tree's <RT·code>File system recover</RT·code> panel, through the gate. This is when: an entry has changed outside the transaction, or is not where the record says it can be; a storage the transfer involves is not plugged in; a source is in doubt, as Commit between two storages says; or attach found the storage backwards, sideways or unrelated, an older copy or a branch, whose record describes a past state. The panel offers only what can still be done:
           </p>
           <ol>
             <li><RT·code>complete</RT·code> : when the stage and the placed items are as recorded, and every storage the transfer involves is present.</li>
@@ -454,11 +458,11 @@
           <li><RT·code>status</RT·code> : the mounts, each with its store, mount point, owner, id maps and storage; the transfer running, if any, with the number of requests held; the queue; and each transfer waiting for a storage or a person.</li>
           <li><RT·code>mount</RT·code> : given <RT·code>store</RT·code>, <RT·code>target</RT·code>, <RT·code>owner</RT·code> as an inside uid and gid, <RT·code>uid_map</RT·code> and <RT·code>gid_map</RT·code> as lists of inside, outside, count, <RT·code>storage</RT·code>, the storage's root, and <RT·code>continuity</RT·code>.</li>
           <li><RT·code>unmount</RT·code> : given <RT·code>target</RT·code>.</li>
-          <li><RT·code>transfer</RT·code> : given <RT·code>id</RT·code>, the transfer's row in the system record, made by Account-Tree's interpreter. The server runs the transfers of the queue in order; the reply comes when this one is over.</li>
+          <li><RT·code>transfer</RT·code> : given <RT·code>id</RT·code>, <RT·code>operation</RT·code>, <RT·code>source</RT·code>, a mount point, <RT·code>item</RT·code>, a list of paths, <RT·code>destination</RT·code>, a mount point and a directory, <RT·code>collision</RT·code>, and <RT·code>merge</RT·code> under <RT·code>merge</RT·code>. The reply comes when the transfer is over. Once the system record exists, it is given the id alone, of the transfer's row, made by Account-Tree's interpreter, and the server runs the queue in order.</li>
           <li><RT·code>cancel</RT·code> : given an <RT·code>id</RT·code>; a queued transfer is taken out of the queue, a running one undone.</li>
           <li><RT·code>storage_leaving</RT·code> : given a storage's root, from Account-Tree's unplug before it unmounts the homes. Refused while a transfer involves the storage, unless given <RT·code>cancel</RT·code>, which undoes that transfer first. On <RT·code>ok</RT·code> the storage's mounts are ended.</li>
-          <li><RT·code>storage_gone</RT·code> : given a storage's root, from Account-Tree's unplug when the drive was pulled out. A transfer involving the storage is stopped; on the sides still present, what can be undone is undone; and the transfer is recorded <RT·code>interrupted</RT·code>, naming the storage. The server also takes a store's I/O failing with <RT·code>EIO</RT·code> or <RT·code>ENODEV</RT·code> as the storage gone.</li>
-          <li><RT·code>recover</RT·code> : given an <RT·code>id</RT·code> and <RT·code>complete</RT·code>, <RT·code>rollback</RT·code> or <RT·code>keep</RT·code>, from the <RT·code>File system recover</RT·code> panel by way of the gate; refused when the choice cannot be done.</li>
+          <li><RT·code>storage_gone</RT·code> : given a storage's root, from Account-Tree's unplug when the drive was pulled out. A transfer involving the storage is cancelled: what can be undone on the sides still present is undone, and the rest is left to the records, for recovery when the storage is plugged in again. The storage's mounts are ended lazily.</li>
+          <li><RT·code>recover</RT·code> : given a storage's root, an <RT·code>id</RT·code> and <RT·code>complete</RT·code>, <RT·code>rollback</RT·code> or <RT·code>keep</RT·code>, from the <RT·code>File system recover</RT·code> panel by way of the gate. The transfer's stores are reached directly, not served, as they are while it waits; a store served already is used as it is. Refused, with <RT·code>EINVAL</RT·code>, when the choice cannot be done, such as a rollback after the point of no return. Then the stores are mounted again.</li>
           <li><RT·code>stop</RT·code> : end every mount and exit; refused while a transfer runs.</li>
         </ol>
         <p>
@@ -510,10 +514,10 @@
       <RT·section id="sec-test">
         <RT·name>Test</RT·name>
         <p>
-          Tests are written for Mosaic's Python version, which <RT·code>shared/project-dependency/Mosaic.init</RT·code> puts on <RT·code>PYTHONPATH</RT·code>. Read Mosaic's <RT·code>document/writing_test.html</RT·code>. A test is a function given one argument, <RT·code>io</RT·code>, that passes only when it returns exactly <RT·code>True</RT·code>, raises nothing, and leaves nothing on standard output or standard error. A test module is named for its unit and a number, <RT·code>Protocol_0.py</RT·code> holding the smoke tests, and ends by handing itself to <RT·code>Mosaic.Testbench.CLI</RT·code>.
+          Eanpi's tests employ Mosaic, the test bench, in its Python version, which <RT·code>shared/project-dependency/Mosaic.init</RT·code> puts on <RT·code>PYTHONPATH</RT·code>. Read Mosaic's <RT·code>document/writing_test.html</RT·code>. A test is a function given one argument, <RT·code>io</RT·code>, that passes only when it returns exactly <RT·code>True</RT·code>, raises nothing, and leaves nothing on standard output or standard error. A test module is named for its unit and a number, <RT·code>Protocol_0.py</RT·code> holding the smoke tests, and ends by handing itself to <RT·code>Mosaic.Testbench.CLI</RT·code>.
         </p>
         <p>
-          The tester tests what was promoted. The tests are written for Mosaic's Python version, in <RT·code>tester/authored/Python/</RT·code>, and import Eanpi's modules from <RT·code>consumer/Eanpi/</RT·code>, which <RT·code>tester/tool/setup</RT·code> puts on <RT·code>PYTHONPATH</RT·code>. <RT·code>tester/tool/test_all</RT·code>, Harmony's, runs the tests of each language in the order of the <RT·code>list_test.txt</RT·code> beside them, from the bottom up, so the first failure is nearest its fault. Before a language's tests run, it checks that the language can run them: for Python, that Mosaic imports; for Java, that <RT·code>javac</RT·code>, <RT·code>java</RT·code> and <RT·code>Mosaic.jar</RT·code> are there.
+          The tester tests what was promoted. The tests, in <RT·code>tester/authored/Python/</RT·code>, import Eanpi's modules from <RT·code>consumer/Eanpi/</RT·code>, which <RT·code>tester/tool/setup</RT·code> puts on <RT·code>PYTHONPATH</RT·code>. <RT·code>tester/tool/test_all</RT·code>, Harmony's, runs the tests of each language in the order of the <RT·code>list_test.txt</RT·code> beside them, from the bottom up, so the first failure is nearest its fault. Before a language's tests run, it checks that the language can run them: for Python, that Mosaic imports; for Java, that <RT·code>javac</RT·code>, <RT·code>java</RT·code> and <RT·code>Mosaic.jar</RT·code> are there.
         </p>
         <p>
           The first test of each language is the skeleton's own, <RT·code>ExampleGreet_0</RT·code>, in <RT·code>tester/authored/Python/</RT·code> and <RT·code>tester/authored/Java/</RT·code>: Harmony's example, <RT·code>developer/authored/ExampleGreet.make</RT·code>, built by the <RT·code>make</RT·code> build component and promoted, runs, and what it prints is checked. When it fails, the fault is in the skeleton, the tools or the Mosaic link, not in Eanpi. Eanpi has no Java of its own; the Java test is the skeleton's.
@@ -544,14 +548,14 @@
         <RT·section id="sec-with-a-mount">
           <RT·name>With a mount</RT·name>
           <p>
-            <RT·code>Mount_0.py</RT·code> to <RT·code>Mount_4.py</RT·code>, one for each item below, need <RT·code>/dev/fuse</RT·code>, mounts, and processes under other accounts, and are listed last. They reach these through the <RT·code>Eanpi_Test</RT·code> gate of <RT·code>document/design_test-sandbox.html</RT·code>, from pass 5; until then they need root. Run without what they need, each test fails, and logs that it was not run and why, rather than passing. They start the server on a temporary control socket, mount temporary stores, and act through the mounts from processes under the accounts under test.
+            <RT·code>Mount_0.py</RT·code> to <RT·code>Mount_4.py</RT·code>, one for each item below, need <RT·code>/dev/fuse</RT·code>, mounts, and processes under other accounts, and are listed last, after <RT·code>Sandbox_0.py</RT·code>, which tests the gate they reach these through: the <RT·code>Eanpi_Test</RT·code> gate of <RT·code>document/design_test-sandbox.html</RT·code>, installed for the account the tests run under. Run without what they need, each test fails, and logs that it was not run and why, rather than passing. They start the server on a temporary control socket, given the mounts the gate made, mount temporary stores the tester owns, and act through the mounts from stand-ins under temporary accounts.
           </p>
           <ol>
             <li>Presentation: owners through the map; a process whose uid the map does not carry is refused a create with <RT·code>EOVERFLOW</RT·code>; a member of the owner's group reads by group bits; setuid has no effect, under <RT·code>nosuid</RT·code>; and the control socket and the Eanpi command against a running server.</li>
-            <li>Hold: a transfer paused by the test after its narrow hold; a child that opens an item, lists the destination directory, or renames into it, waits; a child working elsewhere in the same mount does not; after the transfer, the waiting children see the result, and none sees an error.</li>
-            <li>Attached: a child holding an item open, or memory mapped, makes the transfer refused as <RT·code>attached</RT·code>, naming it, and the child sees nothing.</li>
-            <li>Interrupt: a child waiting on a held request and sent <RT·code>SIGKILL</RT·code> ends at once, and the transfer completes.</li>
-            <li>Server death: killing the server makes a waiting child's held request fail with <RT·code>ECONNABORTED</RT·code>, and a later request with <RT·code>ENOTCONN</RT·code>; a server started again recovers the transfer by its record when the mounts are made again.</li>
+            <li>Hold: a transfer paused by the test after its narrow hold; a stand-in's worker that opens an item, lists the destination directory, or renames into it, waits; one working elsewhere in the same mount does not; after the transfer, the waiting workers see the result, and none sees an error.</li>
+            <li>Attached: a stand-in holding an item open, or memory mapped, makes the transfer refused as <RT·code>attached</RT·code>, naming it, and the stand-in sees nothing.</li>
+            <li>Interrupt: a stand-in's worker waiting on a held request and sent <RT·code>SIGKILL</RT·code> ends at once, one that catches the signal sent sees an interrupted call, and the transfer completes.</li>
+            <li>Server death: killing the server makes a waiting worker's held request fail with <RT·code>ECONNABORTED</RT·code>, and a later request with <RT·code>ENOTCONN</RT·code>; a server started again recovers the transfer by its record when the mounts are made again.</li>
           </ol>
         </RT·section>
       </RT·section>
@@ -580,6 +584,27 @@
         </p>
       </RT·section>
 
+      <RT·section id="sec-pass-4">
+        <RT·name>Pass 4</RT·name>
+        <p>
+          Pass 4 replaces the journal file with the storage records, <RT·code>Transfer·Record.py</RT·code>, and the mount's work directory with the storage's transfer directory: a mount is given the root of its storage, and the continuity Account-Tree's attach found, in place of a work directory. The point of no return moves to after every item is placed, so a cancel undoes a transfer until then, a moved item's owner and mode set back from the plan's facts. Recovery verifies the disk against the record before it acts, and a transfer it cannot decide alone waits for a person, whose choice the server's <RT·code>recover</RT·code> carries out. The control socket and the <RT·code>Eanpi</RT·code> command gain <RT·code>storage_leaving</RT·code>, <RT·code>storage_gone</RT·code> and <RT·code>recover</RT·code>. <RT·code>Transfer·Recovery_0.py</RT·code> crashes a move, a copy and a move between two file systems at every point a transfer made without a crash passes, a recovery partway, and a transfer between two storages between the writes of its records, and makes each of a person's choices. <RT·code>document/introduction_Mosaic.html</RT·code> is put into sections. The pass mark is set to <RT·code>PASS = 4</RT·code>.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-pass-5">
+        <RT·name>Pass 5</RT·name>
+        <p>
+          Pass 5 builds the <RT·code>Eanpi_Test</RT·code> gate of <RT·code>document/design_test-sandbox.html</RT·code>, so the Mount tests run without root: the Sandbox language, its guard and interpreter, the stand-in, the gate's client, <RT·code>Eanpi_Test_install</RT·code> and <RT·code>Eanpi_Test_sandbox</RT·code>, in <RT·code>developer/authored/Eanpi_Test.copy</RT·code>, and the gate, in <RT·code>developer/authored/Eanpi_Test__Gate.make</RT·code>, built on Man-In-Grey's <RT·code>Gate.lib.c</RT·code>. Eanpi takes Man-In-Grey as a project dependency, through <RT·code>shared/project-dependency/Man-In-Grey.init</RT·code>. <RT·code>Mount</RT·code> and <RT·code>Server</RT·code> take a test argument, <RT·code>fuse</RT·code>, the kernel's side of a mount, so a test hands the server mounts the gate made. The Mount tests act through stand-ins under temporary accounts, in place of children run under other uids, and <RT·code>Sandbox_0.py</RT·code> tests the gate. The pass mark is set to <RT·code>PASS = 5</RT·code>.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-pass-6">
+        <RT·name>Pass 6</RT·name>
+        <p>
+          Pass 6 corrects the wording of Test: the tests are Eanpi's, and employ Mosaic, the test bench. The pass mark is set to <RT·code>PASS = 6</RT·code>.
+        </p>
+      </RT·section>
+
       <RT·section id="sec-order-of-work">
         <RT·name>Order of work</RT·name>
         <p>
@@ -587,9 +612,9 @@
         </p>
         <ol>
           <li>Pass 3: the test arguments of <RT·code>document/design_test-sandbox.html</RT·code>, so that every test but the Mount tests runs under the developer account; the check <RT·code>permission</RT·code>.</li>
-          <li>Pass 4: Record, in place of the journal file; the transfer directory on each storage; the point of no return after placing; recovery that verifies; <RT·code>storage_leaving</RT·code>, <RT·code>storage_gone</RT·code> and <RT·code>recover</RT·code>; and tests for a crash between any two steps, during recovery, and between the writes of Commit between two storages.</li>
-          <li>Pass 5: the <RT·code>Eanpi_Test</RT·code> gate of <RT·code>document/design_test-sandbox.html</RT·code>, and the Mount tests moved to it.</li>
-          <li>In Account-Tree: the transfer request through its gate, the <RT·code>File transfer</RT·code> window's queue and cancel, the calls from plug and unplug, and the <RT·code>File system recover</RT·code> panel.</li>
+          <li>Pass 4: the storage records, in place of the journal file; the transfer directory on each storage; the point of no return after placing; recovery that verifies; <RT·code>storage_leaving</RT·code>, <RT·code>storage_gone</RT·code> and <RT·code>recover</RT·code>; and tests for a crash at every step, during recovery, and between the writes of Commit between two storages.</li>
+          <li>Pass 5: the <RT·code>Eanpi_Test</RT·code> gate of <RT·code>document/design_test-sandbox.html</RT·code>, and the Mount tests moved to it; after it, every test runs under the developer account, with the gate installed for it.</li>
+          <li>In Account-Tree, with the system record: the transfer request through its gate, the <RT·code>File transfer</RT·code> window's queue and cancel, the calls from plug and unplug, the <RT·code>File system recover</RT·code> panel, and the Eanpi server's install and systemd unit. A switch for each storage, kept in Account-Tree's system database, says whether its homes are served by the idmapped mounts or by Eanpi, so a storage can be put back. The test storage first, then the child accounts of a storage in use, then its login account.</li>
           <li>Then Account-Tree's homes served by Eanpi, in place of the idmapped mounts.</li>
         </ol>
       </RT·section>
@@ -610,7 +635,7 @@
           <li>A transfer's state is kept in SQLite: a system record, and a storage record on each storage, so that a storage's side travels with it. Housekeeping belongs to the system and to the storage, not to a mount. The journal of earlier designs is a log table.</li>
           <li>The stage is in the destination storage's Account-Tree directory, under the transfer's id.</li>
           <li>Recovery runs before a mount is served, verifies the disk against the record, and leaves to a person, in the <RT·code>File system recover</RT·code> panel, what it cannot decide alone: complete, rollback, or keep.</li>
-          <li>Between two storages, the point of no return is written to the system record, the destination's record and the source's record, in that order.</li>
+          <li>Between two storages, each state is written to the destination's record and then the source's, and, once it exists, to the system record before both.</li>
           <li>Account-Tree's unplug tells the server first, <RT·code>storage_leaving</RT·code> or <RT·code>storage_gone</RT·code>; the server also takes failing I/O on a store as the storage gone.</li>
           <li>On a restart of the server, the mounts are made again, by Account-Tree, and each is recovered before it is served. Programs with files open on a mount when the server died get <RT·code>ENOTCONN</RT·code> until they open them again.</li>
           <li>Links: symbolic links are carried and reported, never followed; a hard link leading outside the group refuses the transfer. Special files refuse the transfer.</li>

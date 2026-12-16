@@ -13,11 +13,14 @@ Usage: Eanpi [socket <path>] <command> [argument ...]
   version            print the version of this command and of the server
   status
   mount <store> <target> owner <uid> <gid> uid <inside> <outside> <count> ...
-        gid <inside> <outside> <count> ... work <directory>
+        gid <inside> <outside> <count> ... storage <root> [continuity <kind>]
   unmount <target>
   transfer <id> copy|move <source mount> <item> ... to <destination mount> <path>
            [refuse|replace|rename|merge-update|merge-clobber|merge-skip|merge-rename]
   cancel <id>
+  storage_leaving <root> [cancel]
+  storage_gone <root>
+  recover <storage root> <id> complete|rollback|keep
   stop
 Every command but help and version is given the word socket and a path before
 the command to reach a server on another socket; version takes it too.
@@ -46,12 +49,13 @@ def integer(text ,what):
     raise ArgumentError(f"{what} is a number: {text!r}")
 
 def mount__parse(rest):
-  """(store ,target ,owner ,uid_map ,gid_map ,work) from the mount command's words."""
+  """(store ,target ,owner ,uid_map ,gid_map ,storage ,continuity) from the mount command's words."""
   if len(rest) < 2: raise ArgumentError("mount is given a store and a target")
   store ,target = rest[0] ,rest[1]
   owner = None
   map = {"uid": [] ,"gid": []}
-  work = None
+  storage = None
+  continuity = "new"
   i = 2
   while i < len(rest):
     word = rest[i]
@@ -63,15 +67,16 @@ def mount__parse(rest):
       if i + 3 >= len(rest): raise ArgumentError(f"{word} is given inside, outside and count")
       map[word].append([integer(x ,f"{word} map") for x in rest[i + 1:i + 4]])
       i += 4
-    elif word == "work":
-      if i + 1 >= len(rest): raise ArgumentError("work is given a directory")
-      work = rest[i + 1]
+    elif word in ("storage" ,"continuity"):
+      if i + 1 >= len(rest): raise ArgumentError(f"{word} is given a value")
+      if word == "storage": storage = rest[i + 1]
+      else: continuity = rest[i + 1]
       i += 2
     else:
       raise ArgumentError(f"unknown word in mount: {word!r}")
-  if owner is None or work is None or not map["uid"] or not map["gid"]:
-    raise ArgumentError("mount is given owner, at least one uid and one gid line, and work")
-  return store ,target ,owner ,map["uid"] ,map["gid"] ,work
+  if owner is None or storage is None or not map["uid"] or not map["gid"]:
+    raise ArgumentError("mount is given owner, at least one uid and one gid line, and storage")
+  return store ,target ,owner ,map["uid"] ,map["gid"] ,storage ,continuity
 
 def transfer__parse(rest):
   """(id ,operation ,source ,list_item ,destination ,path ,collision ,merge)."""
@@ -104,13 +109,15 @@ def report(reply):
     if key == "status": continue
     if key == "mount":
       for m in value:
-        print(f"mount      {m['target']}  store {m['store']}  owner {m['owner'][0]} {m['owner'][1]}  work {m['work']}")
+        print(f"mount      {m['target']}  store {m['store']}  owner {m['owner'][0]} {m['owner'][1]}  storage {m['storage']} ({m['continuity']})")
         print(f"             uid map {m['uid_map']}  gid map {m['gid_map']}")
     elif key == "transfer":
       print("transfer   none" if value is None else f"transfer   {value['id']}, {value['held']} requests held")
     elif key == "recovery":
       for r in value:
         print(f"recovery   {r}" if isinstance(r ,str) else f"recovery   {r['id']} in {r['store']} waits for {', '.join(r['waiting_for'])}")
+    elif key == "waiting_person":
+      for w in value: print(f"waiting    {w['id']} in {w['storage']}, {w['state']}: {w['reason']}")
     elif key == "placed":
       for p in value: print(f"placed     {p['source']} -> {p['destination']}{'  (replaced)' if p['replaced'] else ''}")
     elif key in ("dropped" ,"skipped"):
@@ -154,8 +161,17 @@ def CLI(argv=None):
       if rest: raise ArgumentError(f"{command} is given no arguments")
       return report(getattr(Control ,command)(filepa_socket))
     if command == "mount":
-      store ,target ,owner ,uid_map ,gid_map ,work = mount__parse(rest)
-      return report(Control.mount(store ,target ,owner ,uid_map ,gid_map ,work ,filepa_socket))
+      store ,target ,owner ,uid_map ,gid_map ,storage ,continuity = mount__parse(rest)
+      return report(Control.mount(store ,target ,owner ,uid_map ,gid_map ,storage ,continuity ,filepa_socket))
+    if command == "storage_leaving":
+      if len(rest) not in (1 ,2) or (len(rest) == 2 and rest[1] != "cancel"): raise ArgumentError("storage_leaving is given a storage root, and optionally cancel")
+      return report(Control.storage_leaving(rest[0] ,len(rest) == 2 ,filepa_socket))
+    if command == "storage_gone":
+      if len(rest) != 1: raise ArgumentError("storage_gone is given a storage root")
+      return report(Control.storage_gone(rest[0] ,filepa_socket))
+    if command == "recover":
+      if len(rest) != 3 or rest[2] not in ("complete" ,"rollback" ,"keep"): raise ArgumentError("recover is given a storage root, a transfer id, and complete, rollback or keep")
+      return report(Control.recover(rest[0] ,rest[1] ,rest[2] ,filepa_socket))
     if command in ("unmount" ,"cancel"):
       if len(rest) != 1: raise ArgumentError(f"{command} is given one argument")
       return report(getattr(Control ,command)(rest[0] ,filepa_socket))

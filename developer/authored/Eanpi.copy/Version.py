@@ -7,6 +7,6 @@ PASS, the pass mark, is the number of the last pass applied, so the version
 says which pass a checkout, or an installed copy, carries.
 """
 
-PASS = 3
+PASS = 6
 STANDARD = "0.1"
 VERSION = f"v{STANDARD}.{PASS}"

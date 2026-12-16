@@ -39,7 +39,8 @@ def transfer(server ,source ,destination ,list_item ,operation="move" ,collision
   return server.transfer(request ,hook ,observe)
 
 def is__clean(mount):
-  return os.listdir(f"/proc/self/fd/{mount.fd_stage}") == [] and os.listdir(f"/proc/self/fd/{mount.fd_journal}") == []
+  """True when the storage's stage is empty and its record has no open transfer."""
+  return Fixture.is__clean(mount)
 
 def owner__all(root ,list_path):
   return {(os.lstat(os.path.join(root ,p)).st_uid ,os.lstat(os.path.join(root ,p)).st_gid) for p in list_path}
@@ -70,7 +71,7 @@ def test_move_0(io):
       ,("times kept" ,(st_f.st_atime_ns ,st_f.st_mtime_ns) == (1_000_000_123 ,2_000_000_456))
       ,("owner given" ,owner__all(sd ,["to/x" ,"to/x/f" ,"to/x/l" ,"to/y"]) == {owner_destination()})
       ,("setuid cleared and listed" ,r["bit"] == [{"path": "to/y" ,"bit": "setuid"}])
-      ,("stage and journal empty" ,is__clean(destination))
+      ,("stage empty, no open transfer" ,is__clean(destination))
       ,("hold ended" ,not server.hold.is__active())
     ])
   finally:
@@ -102,7 +103,7 @@ def test_copy_0(io):
       ,("directory times kept" ,os.lstat(os.path.join(sd ,"to/a/d")).st_mtime_ns == 6_000_000_000)
       ,("owner given" ,owner__all(sd ,["to/a" ,"to/a/f" ,"to/a/d" ,"to/a/link" ,"to/a/sparse"]) == {owner_destination()})
       ,("absolute link reported" ,r["link"] == [{"path": "to/a/link" ,"text": "/etc/hostname" ,"why": "absolute"}])
-      ,("stage and journal empty" ,is__clean(destination))
+      ,("stage empty, no open transfer" ,is__clean(destination))
     ])
   finally:
     place.close()
@@ -122,7 +123,7 @@ def test_replace_0(io):
         "d": ("directory" ,None ,0o750) ,"d/f": ("file" ,b"new" ,0o600) ,"d/g": ("file" ,b"g" ,0o644)
       })
       ,("listed as replaced" ,result.record()["placed"] == [{"source": "a/d" ,"destination": "to/d" ,"replaced": True}])
-      ,("stage and journal empty" ,is__clean(destination))
+      ,("stage empty, no open transfer" ,is__clean(destination))
     ])
   finally:
     place.close()
@@ -163,7 +164,7 @@ def test_same_mount_0(io):
     return Fixture.all__logged("test_same_mount_0" ,[
       ("done" ,result.outcome == "done")
       ,("moved within the mount" ,{k: v[1] for k ,v in Fixture.tree__read(ss).items()} == {"a": None ,"to": None ,"to/f": b"f"})
-      ,("stage and journal empty" ,is__clean(source))
+      ,("stage empty, no open transfer" ,is__clean(source))
     ])
   finally:
     place.close()
@@ -191,7 +192,7 @@ def test_cross_filesystem_0(io):
       ,("source deleted" ,os.listdir(ss) == [])
       ,("hard link kept" ,os.lstat(os.path.join(sd ,"to/a/g")).st_ino == os.lstat(os.path.join(sd ,"to/a/d/g2")).st_ino)
       ,("hole kept" ,st_sparse.st_blocks * 512 < 1024 * 1024)
-      ,("stage and journal empty" ,is__clean(destination))
+      ,("stage empty, no open transfer" ,is__clean(destination))
     ])
   finally:
     place.close()
@@ -209,7 +210,7 @@ def test_failure_undone_0(io):
         (f"{operation}: error" ,result.outcome == "error" and result.error == "EIO")
         ,(f"{operation}: source as it was" ,Fixture.tree__read(ss) == before_source)
         ,(f"{operation}: destination as it was" ,Fixture.tree__read(sd) == before_destination)
-        ,(f"{operation}: stage and journal empty" ,is__clean(destination))
+        ,(f"{operation}: stage empty, no open transfer" ,is__clean(destination))
         ,(f"{operation}: hold ended" ,not server.hold.is__active())
       ]
     finally:
@@ -224,12 +225,21 @@ def test_cancel_0(io):
       if point == "hold_narrow": server.cancel("T1")
     result = transfer(server ,source ,destination ,[b"a/f"] ,hook=hook)
     def hook_staging(point):
-      if point == "plan": server.cancel("T2")
+      if point == "planned": server.cancel("T2")
     result_staging = transfer(server ,source ,destination ,[b"a/f"] ,id="T2" ,hook=hook_staging)
+    # a cancel after the item is placed, before the point of no return: the
+    # placement is undone, and the item's owner and mode set back
+    st_before = os.lstat(os.path.join(ss ,"a/f"))
+    def hook_placed(point):
+      if point == "place 0": server.cancel("T3")
+    result_placed = transfer(server ,source ,destination ,[b"a/f"] ,id="T3" ,hook=hook_placed)
+    st_after = os.lstat(os.path.join(ss ,"a/f"))
     return Fixture.all__logged("test_cancel_0" ,[
       ("cancelled" ,result.outcome == "cancelled" and result_staging.outcome == "cancelled")
+      ,("cancelled after placing" ,result_placed.outcome == "cancelled")
       ,("nothing changed" ,Fixture.tree__read(ss) == before and os.listdir(os.path.join(sd ,"to")) == [])
-      ,("stage and journal empty" ,is__clean(destination))
+      ,("the same file, its owner and mode as they were" ,(st_after.st_ino ,st_after.st_uid ,st_after.st_gid ,st_after.st_mode) == (st_before.st_ino ,st_before.st_uid ,st_before.st_gid ,st_before.st_mode))
+      ,("stage empty, no open transfer" ,is__clean(destination))
     ])
   finally:
     place.close()
@@ -244,7 +254,7 @@ def test_refused_0(io):
       ("refused" ,result.outcome == "refused")
       ,("names the entry and reason" ,r["refusal"] == [{"reason": "collision" ,"entry": "to/f" ,"detail": "exists at the destination"}])
       ,("places nothing" ,(Fixture.tree__read(ss) ,Fixture.tree__read(sd)) == before and r["placed"] == [])
-      ,("no journal" ,is__clean(destination))
+      ,("no open transfer" ,is__clean(destination))
       ,("no such mount" ,transfer(server ,source ,source ,[b"a/f"] ,path=b"to").outcome in ("done" ,"refused")
          and Transfer.run(server ,Transfer.Request("T9" ,"copy" ,b"/nowhere" ,[b"a"] ,destination.target ,b"to")).error == "ENOENT")
     ])
