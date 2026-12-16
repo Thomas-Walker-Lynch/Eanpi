@@ -250,8 +250,10 @@ def work(server ,plan ,mount_source ,mount_destination ,hook ,cancel):
   finally:
     context.close()
 
-def run(server ,request ,hook=None):
-  """Makes the transfer request, on the server's mounts. Returns a Result."""
+def run(server ,request ,hook=None ,observe=None):
+  """Makes the transfer request, on the server's mounts. Returns a Result.
+  observe, a test argument, is the Observe the plan reads the system
+  through; see Transfer·Plan."""
   import threading
   with server.lock_transfer:
     mount_source = server.mount__find(request.source)
@@ -268,7 +270,7 @@ def run(server ,request ,hook=None):
       try:
         hook__call(hook ,"hold_wide")
         dict_attached = server.on_reader(attached__snapshot ,list_mount)
-        plan = Plan.make(mount_source ,mount_destination ,request ,dict_attached)
+        plan = Plan.make(mount_source ,mount_destination ,request ,dict_attached ,observe)
         if plan.is__refused(): return Result("refused" ,plan)
         server.hold__narrow({m: plan.set_key_hold for m in list_mount})
         hook__call(hook ,"hold_narrow")

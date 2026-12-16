@@ -32,9 +32,9 @@ def setup(dict_source ,dict_destination=None):
   Fixture.tree__write(store_destination ,dict(dict_destination or {} ,to=None))
   return place ,server ,source ,destination ,store_source ,store_destination
 
-def plan__make(source ,destination ,list_item ,collision="refuse" ,merge="skip" ,operation="move" ,path=b"to" ,attached=None):
+def plan__make(source ,destination ,list_item ,collision="refuse" ,merge="skip" ,operation="move" ,path=b"to" ,attached=None ,observe=None):
   request = Plan.Request("t1" ,operation ,source.target ,list_item ,destination.target ,path ,collision ,merge)
-  return Plan.make(source ,destination ,request ,attached or {})
+  return Plan.make(source ,destination ,request ,attached or {} ,observe)
 
 def list__reason(plan):
   return sorted((r.reason ,os.fsdecode(r.entry)) for r in plan.list_refusal)

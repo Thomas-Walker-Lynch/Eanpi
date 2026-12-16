@@ -14,11 +14,13 @@ Store_0
 Operation_0
 Hold_0
 Transfer·Plan_0
-# Transfer·Plan_1 needs root, as does the move between two file systems in Transfer_0.
 Transfer·Plan_1
+Transfer·Plan_2
 Transfer_0
 Transfer·Recovery_0
-# With a mount: these need root and /dev/fuse, and fail, logging why, without them.
+Control_0
+# With a mount: these need /dev/fuse, mounts and processes under other accounts,
+# root until pass 5 brings the Eanpi_Test gate; they fail, logging why, without them.
 Mount_0
 Mount_1
 Mount_2

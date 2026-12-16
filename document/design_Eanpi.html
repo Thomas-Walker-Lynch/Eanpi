@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8">
-    <title>Eanpi specification</title>
+    <title>Eanpi design</title>
     <script>
       {
         let dirpr_library = null;
@@ -25,7 +25,7 @@
       <RT·title
         author="Thomas Walker Lynch"
         date="2026-12-14"
-        title="Eanpi specification">
+        title="Eanpi design">
       </RT·title>
 
       <RT·TOC level="1"></RT·TOC>
@@ -36,7 +36,7 @@
           Eanpi is a file system, served through FUSE, that presents a directory tree of a store at a mount point, and that moves or copies a group of files between two of its mounts as one atomic operation. It is Account-Tree's file system, the <RT·term>Account-Tree file system</RT·term> of Account-Tree's design: every account's home is to be an Eanpi mount, so that a transfer between accounts can hold every operation that touches the group while it works. It is also the first step toward a property file system, in which a file can belong to several places at once and a directory is a query.
         </p>
         <p>
-          This document says what Eanpi's first version is to be, precisely enough that it can be written from this document and the chapters of Account-Tree's design it points to. Where a choice is made here that Account-Tree's design left open, or made differently, it is listed under Decision made in this specification.
+          This document says what Eanpi's first version is to be, precisely enough that it can be written from this document and the chapters of Account-Tree's design it points to. Where a choice is made here that Account-Tree's design left open, or made differently, it is listed under Decision made in this design.
         </p>
       </RT·section>
 
@@ -272,7 +272,7 @@
           </p>
           <ol>
             <li>an id, from the transfer's row in the system record, made by Account-Tree's interpreter when the transfer is queued, of letters, digits, <RT·code>.</RT·code>, <RT·code>_</RT·code> and <RT·code>-</RT·code>; the stage and the storage records use it;</li>
-            <li>the account asking, as Account-Tree's gate found it, for the check of permission;</li>
+            <li>the account asking, as Account-Tree's gate found it, recorded with the transfer;</li>
             <li>the operation, <RT·code>copy</RT·code> or <RT·code>move</RT·code>;</li>
             <li>the items, each a path relative to the root of the source mount; all items come from one source mount, and can come from several of its directories;</li>
             <li>the destination: a mount and a directory in it, relative to its root, which must exist; the destination mount can be the source mount; and</li>
@@ -292,7 +292,7 @@
             <li><RT·code>attached</RT·code> : An entry of the closure, on either side, has a handle, issues 1 to 9 and 19. The refusal names the entry, and the thread id and uid that opened it.</li>
             <li><RT·code>not_found</RT·code> : An item is not there, or the destination directory is not.</li>
             <li><RT·code>ownership</RT·code> : An entry of the closure on the source side is not owned by the source mount's owner uid. The source account could not have transferred it itself.</li>
-            <li><RT·code>permission</RT·code> : The account asking could not have done the transfer itself, by the mode, owner and group of each entry, as the store holds them, against the account's inside uid and the inside gids of its groups. The transfer works on the store directly, past the kernel's <RT·code>default_permissions</RT·code>, so it makes the checks the kernel would have made: search on each directory from the source mount's root to each item's parent; read on each file of the closure, and read and search on each directory of it; for a move, write and search on each directory an item is taken from, and the sticky bit's rule there; and write and search on the destination directory, and, for <RT·code>replace</RT·code> and <RT·code>merge</RT·code>, on each destination directory an entry is replaced in. Authority over the accounts themselves, which account can transfer into which, is decided by Account-Tree's guard, before the request reaches the server.</li>
+            <li><RT·code>permission</RT·code> : A side's account could not have done its part itself. As Each side's rights in Account-Tree's design requires, the source is read with the source account's rights and the destination written with the destination account's: each mount's owner, its inside uid and gid, against the mode, owner and group of each entry as the store holds them. The transfer works on the stores directly, past the kernel's <RT·code>default_permissions</RT·code>, so it makes the checks the kernel would have made. At the source: search on each directory from the mount's root to each item's parent; read on each file of the closure, and read and search on each directory of it; for a move, write and search on each directory an item is taken from, with the sticky bit's rule there, write on each directory moved, since its <RT·code>..</RT·code> changes, and for a move between two file systems, write on each directory of the closure, which is emptied. At the destination: search on each directory down to the destination directory; write and search on it, and on each directory an entry is placed in; for <RT·code>replace</RT·code> and <RT·code>merge</RT·code>, the sticky bit's rule on each entry replaced, and read, write and search on each directory replaced, which is emptied. Supplementary groups are not consulted; a share reaches an account's home through its own group. Authority over the accounts themselves, which account can transfer into which, is decided by Account-Tree's guard, before the request reaches the server.</li>
             <li><RT·code>link_outside</RT·code> : A file of the closure, other than a directory, has a link count above 1, and not all of its names are in the closure, issues 14 and 15. Hard links within the group are kept as hard links.</li>
             <li><RT·code>special_file</RT·code> : An entry is a named pipe, a socket or a device node, issue 18.</li>
             <li><RT·code>mount_point</RT·code> : An entry is a mount point, or has one below it, issue 17.</li>
@@ -529,8 +529,9 @@
             <li><RT·code>Store</RT·code> : on a temporary directory, the resolution rules: a link is not followed, a name with <RT·code>/</RT·code> is refused, a path given on the control socket cannot leave the store.</li>
             <li><RT·code>Operation</RT·code> : each opcode against a temporary store, through the dispatch; lookup counts and forgets; a removed node answers <RT·code>ENOENT</RT·code>.</li>
             <li><RT·code>Hold</RT·code> : with a hold set, a request touching it is queued and one not touching it is answered; release answers the queue in arrival order against the new state; an <RT·code>INTERRUPT</RT·code> for a held request answers it <RT·code>EINTR</RT·code>.</li>
-            <li><RT·code>Transfer·Plan</RT·code> : the closure, each refusal of Check, each collision option, the rename numbering, the permission rules. The refusals whose conditions an account cannot set up, <RT·code>ownership</RT·code>, <RT·code>mount_point</RT·code>, <RT·code>immutable</RT·code> and <RT·code>space</RT·code>, are in <RT·code>Transfer·Plan_1.py</RT·code>, given through the planner's test arguments.</li>
-            <li><RT·code>Transfer</RT·code> : copies and moves on temporary stores, within one file system and, where the test machine has two, between two; hard links within the group kept; holes kept.</li>
+            <li><RT·code>Transfer·Plan</RT·code> : the closure, each refusal of Check, each collision option, the rename numbering, the permission bits of a placed entry. The refusals whose conditions an account cannot set up, <RT·code>ownership</RT·code>, <RT·code>mount_point</RT·code>, <RT·code>immutable</RT·code> and <RT·code>space</RT·code>, are in <RT·code>Transfer·Plan_1.py</RT·code>, and the check <RT·code>permission</RT·code> in <RT·code>Transfer·Plan_2.py</RT·code>, each given through the planner's test argument, its <RT·code>Observe</RT·code>.</li>
+            <li><RT·code>Transfer</RT·code> : copies and moves on temporary stores, within one file system and, through the planner's test argument, by the copy path of a move between two; hard links within the group kept; holes kept.</li>
+            <li><RT·code>Control</RT·code> : the control socket with no mount, a server given the tester's uid as the administrator's through its test argument: version and status answered, another uid refused, a socket directory not the administrator's refused.</li>
             <li><RT·code>Transfer·Recovery</RT·code> : a transfer stopped between any two of its steps, and a recovery stopped between any two of its own, by a failure the test injects, is undone before the point of no return and finished after it, and the stores end as one or the other, never between; an entry changed outside the transaction, a storage missing, and a source in doubt each leave the transfer waiting for a person, with the choices Recovery gives.</li>
           </ol>
           <p>
@@ -558,7 +559,7 @@
       <RT·section id="sec-pass-1">
         <RT·name>Pass 1</RT·name>
         <p>
-          Eanpi's first version is handed over as pass 1, as <RT·code>document/handing-over-work_numbered-pass.html</RT·code> describes: <RT·code>scratchpad/pass_1</RT·code> and <RT·code>scratchpad/pass_1.patch</RT·code>, run from <RT·code>$REPO_HOME</RT·code>. The pass mark is <RT·code>developer/authored/Eanpi.copy/Version.py</RT·code>'s <RT·code>PASS</RT·code>; pass 1 adds the file, with <RT·code>PASS = 1</RT·code> and <RT·code>STANDARD = "0.1"</RT·code>, so its order check expects the file absent. <RT·code>shared/tool/version</RT·code>'s Eanpi line is made to print <RT·code>VERSION</RT·code>. The pass includes the sources, the tests, <RT·code>tester/tool/test_all</RT·code>, the change to <RT·code>tester/tool/setup</RT·code>, a scratchpad for the tester, <RT·code>tester/scratchpad/.gitignore</RT·code>, where the test log is written, the removal of <RT·code>ExampleGreet.make</RT·code>, and this document, as <RT·code>document/specification_Eanpi.html</RT·code>.
+          Eanpi's first version is handed over as pass 1, as <RT·code>document/handing-over-work_numbered-pass.html</RT·code> describes: <RT·code>scratchpad/pass_1</RT·code> and <RT·code>scratchpad/pass_1.patch</RT·code>, run from <RT·code>$REPO_HOME</RT·code>. The pass mark is <RT·code>developer/authored/Eanpi.copy/Version.py</RT·code>'s <RT·code>PASS</RT·code>; pass 1 adds the file, with <RT·code>PASS = 1</RT·code> and <RT·code>STANDARD = "0.1"</RT·code>, so its order check expects the file absent. <RT·code>shared/tool/version</RT·code>'s Eanpi line is made to print <RT·code>VERSION</RT·code>. The pass includes the sources, the tests, <RT·code>tester/tool/test_all</RT·code>, the change to <RT·code>tester/tool/setup</RT·code>, a scratchpad for the tester, <RT·code>tester/scratchpad/.gitignore</RT·code>, where the test log is written, the removal of <RT·code>ExampleGreet.make</RT·code>, and this document, as <RT·code>document/specification_Eanpi.html</RT·code>, since renamed <RT·code>document/design_Eanpi.html</RT·code>.
         </p>
         <p>
           The pass is built and tested in a clone of Eanpi, the mount tests included where the machine allows, and the report with it says which tests ran, which passed, and what of this document is not yet built.
@@ -569,6 +570,13 @@
         <RT·name>Pass 2</RT·name>
         <p>
           Pass 2 goes on Harmony v3.5.4, brought in by <RT·code>skeleton_update</RT·code>, which puts back <RT·code>ExampleGreet.make</RT·code>, which pass 1 removed, and adds the skeleton's own tests and the test lists for each language. The pass moves Eanpi's tests into <RT·code>tester/authored/Python/</RT·code>, lists them after <RT·code>ExampleGreet_0</RT·code> in <RT·code>tester/authored/Python/list_test.txt</RT·code>, and removes <RT·code>tester/authored/list_test.txt</RT·code>; takes Harmony's <RT·code>tester/tool/test_all</RT·code>, a seed file that <RT·code>skeleton_update</RT·code> keeps; takes Mosaic's updated <RT·code>document/introduction_Mosaic.html</RT·code>; and sets the pass mark to <RT·code>PASS = 2</RT·code>.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-pass-3">
+        <RT·name>Pass 3</RT·name>
+        <p>
+          Pass 3 gives the tests their test arguments, as <RT·code>document/design_test-sandbox.html</RT·code> says under Fake first: the planner reads the system through an <RT·code>Observe</RT·code>, given to <RT·code>Transfer·Plan.make</RT·code>, <RT·code>Transfer.run</RT·code> and <RT·code>Server.transfer</RT·code>; and the control socket takes the administrator's uid, root's in use, as an argument of <RT·code>Control.ControlServer</RT·code> and <RT·code>Server.run</RT·code>. It adds the check <RT·code>permission</RT·code>. <RT·code>Transfer·Plan_1.py</RT·code> and <RT·code>Transfer_0.py</RT·code>'s move between two file systems are written on the test argument, and <RT·code>Transfer·Plan_2.py</RT·code> and <RT·code>Control_0.py</RT·code> are added, so every test but the Mount tests runs under the developer account. It gives this document a title that matches its file, and sets the pass mark to <RT·code>PASS = 3</RT·code>.
         </p>
       </RT·section>
 
@@ -586,8 +594,8 @@
         </ol>
       </RT·section>
 
-      <RT·section id="sec-decision-made-in-this-specification">
-        <RT·name>Decision made in this specification</RT·name>
+      <RT·section id="sec-decision-made-in-this-design">
+        <RT·name>Decision made in this design</RT·name>
         <p>
           Account-Tree's design left these open, or said them otherwise. Each is to be carried back into <RT·code>design_Account-Tree.html</RT·code>.
         </p>

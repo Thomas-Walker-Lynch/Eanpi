@@ -282,13 +282,15 @@ class ServerRunning:
   """A server running its loop and control socket on a thread of this
   process, so a test can give a transfer a hook."""
 
-  def __init__(self ,place):
+  def __init__(self ,place ,uid_admin=0):
+    """uid_admin is the server's test argument: the uid its control socket
+    takes as the administrator's."""
     import threading
     self.place = place
     os.mkdir(place.path("run") ,0o700)
     self.filepa_socket = place.path("run" ,"control.sock")
     self.server = Server.Server()
-    self.thread = threading.Thread(target=self.server.run ,args=(self.filepa_socket ,) ,daemon=True)
+    self.thread = threading.Thread(target=self.server.run ,args=(self.filepa_socket ,uid_admin) ,daemon=True)
     self.thread.start()
     import time
     for i in range(100):
@@ -345,3 +347,54 @@ def wait__held(server ,count ,timeout=10):
     if server.hold.count__held() >= count: return True
     time.sleep(0.05)
   return False
+
+
+# ----------------------------------------
+# what the planner reads, given otherwise
+
+class Altered:
+  """A stat or statx result with some fields given otherwise."""
+  def __init__(self ,base ,**dict_field):
+    self._base = base
+    self._dict_field = dict_field
+  def __getattr__(self ,name):
+    if name in self._dict_field: return self._dict_field[name]
+    return getattr(self._base ,name)
+  def is__immutable(self):
+    import Kernel
+    return bool(self.attributes & Kernel.STATX_ATTR_IMMUTABLE)
+  def is__append_only(self):
+    import Kernel
+    return bool(self.attributes & Kernel.STATX_ATTR_APPEND)
+
+def observe__make(stat=None ,statx=None ,directory=None ,statvfs=None ,is__same_filesystem=None):
+  """An Observe for Transfer·Plan.make that answers as the system does,
+  except: stat and statx map an entry's path in its store to the fields
+  given otherwise; directory maps a directory's path to the fields of its
+  stat given otherwise, when seen as a directory above an item or the
+  destination; statvfs gives the fields of the destination's statvfs; and
+  is__same_filesystem, when not None, says whether the stores share a
+  file system."""
+  Plan = module("Transfer·Plan")
+  stat = stat or {}
+  statx = statx or {}
+  directory = directory or {}
+  class ObserveTest(Plan.Observe):
+    def stat(self ,fd_parent ,name ,path):
+      st = Plan.Observe.stat(self ,fd_parent ,name ,path)
+      return Altered(st ,**stat[os.fsdecode(path)]) if os.fsdecode(path) in stat else st
+    def statx(self ,fd_parent ,name ,path):
+      sx = Plan.Observe.statx(self ,fd_parent ,name ,path)
+      return Altered(sx ,**statx[os.fsdecode(path)]) if os.fsdecode(path) in statx else sx
+    def stat_directory(self ,fd_root ,path):
+      st = Plan.Observe.stat_directory(self ,fd_root ,path)
+      dict_field = directory.get(os.fsdecode(path))
+      if dict_field is None and os.fsdecode(path) in stat: dict_field = stat[os.fsdecode(path)]
+      return Altered(st ,**dict_field) if dict_field else st
+    def statvfs(self ,fd ,path):
+      s = Plan.Observe.statvfs(self ,fd ,path)
+      return Altered(s ,**statvfs) if statvfs else s
+    def is__same_filesystem(self ,mount_source ,mount_destination):
+      if is__same_filesystem is None: return Plan.Observe.is__same_filesystem(self ,mount_source ,mount_destination)
+      return is__same_filesystem
+  return ObserveTest()

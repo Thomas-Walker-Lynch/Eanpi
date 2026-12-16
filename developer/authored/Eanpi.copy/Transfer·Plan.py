@@ -16,6 +16,12 @@ it takes the place of at the same depth, with the setuid bit cleared, and
 the setgid bit cleared on a file.
 
 Paths are bytes, relative to a store's root. Keys are (device ,inode).
+
+What the plan reads from the system, each entry's stat and statx, the free
+space of the destination, and whether the two stores share a file system,
+it reads through an Observe, a test argument of make: a test gives one that
+changes chosen values, to set up what an account cannot, such as an entry of
+another owner, a mount point, the immutable attribute or a full file system.
 """
 
 import os ,stat ,errno ,re
@@ -29,9 +35,48 @@ MERGE = ("update" ,"clobber" ,"skip" ,"rename")
 PATTERN_ID = re.compile(r"\A[A-Za-z0-9._-]+\Z")
 
 REASON = (
-  "attached" ,"not_found" ,"ownership" ,"link_outside" ,"special_file"
+  "attached" ,"not_found" ,"ownership" ,"permission" ,"link_outside" ,"special_file"
   ,"mount_point" ,"immutable" ,"collision" ,"space" ,"into_itself"
 )
+
+PERMISSION_READ = 4
+PERMISSION_WRITE = 2
+PERMISSION_SEARCH = 1
+
+
+class Observe:
+  """The plan's view of the system: each call as the system answers it. A
+  test gives a subclass that answers otherwise for chosen paths."""
+
+  def stat(self ,fd_parent ,name ,path):
+    """The stat of name in fd_parent, not following a link; path is its path
+    in its store."""
+    return os.stat(name ,dir_fd=fd_parent ,follow_symlinks=False)
+
+  def statx(self ,fd_parent ,name ,path):
+    """The statx of name in fd_parent, for its mount id and attributes."""
+    return Kernel.statx(fd_parent ,name)
+
+  def stat_directory(self ,fd_root ,path):
+    """The stat of the directory at path in the store whose root is fd_root;
+    b"" is the root."""
+    if not path: return os.stat(fd_root)
+    fd = Store.path__resolve(fd_root ,path ,os.O_PATH | os.O_DIRECTORY)
+    try:
+      return os.stat(fd)
+    finally:
+      os.close(fd)
+
+  def statvfs(self ,fd ,path):
+    """The statvfs of the file system holding the directory fd, at path."""
+    return os.statvfs(fd)
+
+  def is__same_filesystem(self ,mount_source ,mount_destination):
+    """True when the two stores are reached through one mount of one file
+    system, so a rename between them works."""
+    return mount_source.mnt_id_store == mount_destination.mnt_id_store
+
+OBSERVE = Observe()
 
 
 class Request:
@@ -214,18 +259,18 @@ def entry__exists(fd_directory ,name):
   except FileNotFoundError:
     return False
 
-def tree__walk(fd_parent ,name ,path ,mnt_id ,dev ,list_entry):
+def tree__walk(fd_parent ,name ,path ,mnt_id ,dev ,list_entry ,observe=OBSERVE):
   """Appends each entry from name down, in sorted order, not following any
   link and not descending into a mount point."""
-  st = os.stat(name ,dir_fd=fd_parent ,follow_symlinks=False)
-  sx = Kernel.statx(fd_parent ,name)
+  st = observe.stat(fd_parent ,name ,path)
+  sx = observe.statx(fd_parent ,name ,path)
   entry = Entry(path ,st ,sx)
   list_entry.append(entry)
   if not stat.S_ISDIR(st.st_mode) or sx.mnt_id != mnt_id or st.st_dev != dev: return
   fd = Store.directory__open_child(fd_parent ,name)
   try:
     for child in sorted(os.fsencode(n) for n in os.listdir(fd)):
-      tree__walk(fd ,child ,path + b"/" + child ,mnt_id ,dev ,list_entry)
+      tree__walk(fd ,child ,path + b"/" + child ,mnt_id ,dev ,list_entry ,observe)
   finally:
     os.close(fd)
 
@@ -239,16 +284,17 @@ def is__mount_point(entry ,mount):
 class Maker:
   """The state of one plan's making."""
 
-  def __init__(self ,mount_source ,mount_destination ,request ,dict_attached):
+  def __init__(self ,mount_source ,mount_destination ,request ,dict_attached ,observe=OBSERVE):
     self.source = mount_source
     self.destination = mount_destination
     self.request = request
     self.dict_attached = dict_attached
+    self.observe = observe
     self.plan = Plan(request)
     self.plan.store_source = mount_source.store
     self.plan.store_destination = mount_destination.store
     self.plan.owner = mount_destination.owner
-    self.plan.is__same_filesystem = mount_source.mnt_id_store == mount_destination.mnt_id_store
+    self.plan.is__same_filesystem = observe.is__same_filesystem(mount_source ,mount_destination)
     self.dict_taken = {}       # destination directory path -> names given in this plan
     self.dict_entry_source = {}       # path -> Entry, in walk order
     self.list_path_source = []        # the source paths in walk order: a subtree follows its root
@@ -262,7 +308,7 @@ class Maker:
 
   def source__walk(self ,fd_parent ,name ,path):
     list_entry = []
-    tree__walk(fd_parent ,name ,path ,self.source.mnt_id_store ,self.source.dev_store ,list_entry)
+    tree__walk(fd_parent ,name ,path ,self.source.mnt_id_store ,self.source.dev_store ,list_entry ,self.observe)
     for e in list_entry:
       self.dict_entry_source[e.path] = e
       self.dict_index_source[e.path] = len(self.list_path_source)
@@ -296,7 +342,7 @@ class Maker:
 
   def destination__walk(self ,fd_parent ,name ,path):
     list_entry = []
-    tree__walk(fd_parent ,name ,path ,self.destination.mnt_id_store ,self.destination.dev_store ,list_entry)
+    tree__walk(fd_parent ,name ,path ,self.destination.mnt_id_store ,self.destination.dev_store ,list_entry ,self.observe)
     for e in list_entry:
       self.dict_entry_destination[e.path] = e
       self.plan.list_entry_destination.append((e.path ,e.key))
@@ -402,11 +448,12 @@ def kind__special(mode):
   return "device node"
 
 
-def make(mount_source ,mount_destination ,request ,dict_attached=None):
+def make(mount_source ,mount_destination ,request ,dict_attached=None ,observe=None):
   """The Plan of request, from the source and destination mounts' stores.
   dict_attached maps the key of each entry with a handle open on it to a
-  list of (mount point ,thread id ,uid) that opened it."""
-  m = Maker(mount_source ,mount_destination ,request ,dict_attached or {})
+  list of (mount point ,thread id ,uid) that opened it. observe, a test
+  argument, is the Observe the plan reads the system through."""
+  m = Maker(mount_source ,mount_destination ,request ,dict_attached or {} ,observe or OBSERVE)
   plan = m.plan
   list_fd = []
   try:
@@ -493,6 +540,9 @@ def make(mount_source ,mount_destination ,request ,dict_attached=None):
         m.refuse("attached" ,path ,f"open through {os.fsdecode(target)} by thread {pid}, uid {uid}")
     for path ,key in plan.list_entry_source:
       plan.set_key_hold.add(key)
+    # each side's rights
+    if fd_destination is not None:
+      permission__check(m ,list_found ,path_destination)
     # links carried
     link__report(m)
     # space
@@ -538,7 +588,115 @@ def space__check(m ,fd_destination):
     space += e.st.st_blocks * 512
   m.plan.space_needed = space
   m.plan.inode_needed = inode
-  s = os.statvfs(fd_destination)
+  s = m.observe.statvfs(fd_destination ,m.request.path_destination)
   free = s.f_bavail * s.f_frsize
   if space > free or (s.f_files and inode > s.f_favail):
     m.refuse("space" ,m.request.path_destination ,f"needs {space} bytes and {inode} inodes; {free} bytes and {s.f_favail} inodes are free")
+
+
+# ----------------------------------------
+# each side's rights
+
+def path__parent(path):
+  """The path of the directory holding path; b"" is the store's root."""
+  return path.rsplit(b"/" ,1)[0] if b"/" in path else b""
+
+def list__directory_above(path):
+  """The directories from the store's root down to the one holding path."""
+  list_path = [b""]
+  part_list = path.split(b"/")[:-1]
+  for i in range(len(part_list)):
+    list_path.append(b"/".join(part_list[:i + 1]))
+  return list_path
+
+def is__permitted(st ,owner ,want):
+  """True when an account with inside uid and gid owner could do want, a sum
+  of PERMISSION_READ, _WRITE and _SEARCH, to the entry st, by its mode bits,
+  as the kernel decides for an account without capabilities. Root may do
+  everything."""
+  uid ,gid = owner
+  if uid == 0: return True
+  if st.st_uid == uid:
+    bit = (st.st_mode >> 6) & 7
+  elif st.st_gid == gid:
+    bit = (st.st_mode >> 3) & 7
+  else:
+    bit = st.st_mode & 7
+  return bit & want == want
+
+def want__name(want):
+  return " and ".join(n for n ,b in (("read" ,PERMISSION_READ) ,("write" ,PERMISSION_WRITE) ,("search" ,PERMISSION_SEARCH)) if want & b)
+
+def is__sticky_kept(st_directory ,st_entry ,owner):
+  """True when the sticky bit of a directory keeps an account from removing
+  or renaming the entry: the account owns neither."""
+  if not st_directory.st_mode & stat.S_ISVTX: return False
+  return owner[0] != 0 and owner[0] != st_entry.st_uid and owner[0] != st_directory.st_uid
+
+def permission__check(m ,list_found ,path_destination):
+  """Refuses what each side's account could not have done itself: the source
+  read with the source account's rights, the destination written with the
+  destination account's. The transfer works on the stores past the kernel's
+  default_permissions, so it makes the kernel's checks here."""
+  request = m.request
+  owner_source = tuple(m.source.owner)
+  owner_destination = tuple(m.destination.owner)
+  seen = set()
+  def refuse(path ,want ,side):
+    if (path ,side) in seen: return
+    seen.add((path ,side))
+    m.refuse("permission" ,path ,f"the {side} account lacks {want__name(want)}")
+  def directory__check(fd_root ,path ,owner ,want ,side):
+    try:
+      st = m.observe.stat_directory(fd_root ,path)
+    except OSError:
+      return None
+    if not is__permitted(st ,owner ,want): refuse(path ,want ,side)
+    return st
+  # the source: search down to each item, read the closure
+  for item ,fd_parent ,name in list_found:
+    for path in list__directory_above(item):
+      directory__check(m.source.fd_root ,path ,owner_source ,PERMISSION_SEARCH ,"source")
+  for path ,e in m.dict_entry_source.items():
+    if stat.S_ISDIR(e.st.st_mode):
+      want = PERMISSION_READ | PERMISSION_SEARCH
+      if request.operation == "move" and not m.plan.is__same_filesystem:
+        want |= PERMISSION_WRITE
+    elif stat.S_ISLNK(e.st.st_mode):
+      continue
+    else:
+      want = PERMISSION_READ
+    if not is__permitted(e.st ,owner_source ,want): refuse(path ,want ,"source")
+  # a move takes each item from its directory
+  if request.operation == "move":
+    for item ,fd_parent ,name in list_found:
+      parent = path__parent(item)
+      st_parent = directory__check(m.source.fd_root ,parent ,owner_source ,PERMISSION_WRITE | PERMISSION_SEARCH ,"source")
+      e = m.dict_entry_source.get(item)
+      if e is None: continue
+      if st_parent is not None and is__sticky_kept(st_parent ,e.st ,owner_source):
+        m.refuse("permission" ,item ,"the sticky bit of its directory keeps the source account from moving it")
+      if stat.S_ISDIR(e.st.st_mode) and not is__permitted(e.st ,owner_source ,PERMISSION_WRITE):
+        refuse(item ,PERMISSION_WRITE ,"source")
+  # the destination: search down to the destination directory, write in it
+  for path in (list__directory_above(path_destination) if path_destination else []):
+    directory__check(m.destination.fd_root ,path ,owner_destination ,PERMISSION_SEARCH ,"destination")
+  directory__check(m.destination.fd_root ,path_destination ,owner_destination ,PERMISSION_WRITE | PERMISSION_SEARCH ,"destination")
+  # each directory an entry is placed in, or replaced in, and what is replaced
+  for placement in m.plan.list_placement:
+    parent = path__parent(placement.destination)
+    if parent != path_destination:
+      directory__check(m.destination.fd_root ,parent ,owner_destination ,PERMISSION_WRITE | PERMISSION_SEARCH ,"destination")
+    if not placement.is__replace: continue
+    replaced = m.dict_entry_destination.get(placement.destination)
+    if replaced is None: continue
+    try:
+      st_parent = m.observe.stat_directory(m.destination.fd_root ,parent)
+      if is__sticky_kept(st_parent ,replaced.st ,owner_destination):
+        m.refuse("permission" ,placement.destination ,"the sticky bit of its directory keeps the destination account from replacing it")
+    except OSError:
+      pass
+    for path ,e in m.dict_entry_destination.items():
+      if path == placement.destination or path__is_below(path ,placement.destination):
+        if stat.S_ISDIR(e.st.st_mode) and not is__permitted(e.st ,owner_destination ,PERMISSION_WRITE | PERMISSION_SEARCH | PERMISSION_READ):
+          refuse(path ,PERMISSION_WRITE | PERMISSION_SEARCH | PERMISSION_READ ,"destination")

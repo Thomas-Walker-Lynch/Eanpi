@@ -86,8 +86,12 @@ def message__answer(server ,message):
 
 class ControlServer:
 
-  def __init__(self ,server ,filepa_socket=FILEPA_SOCKET_DEFAULT):
+  def __init__(self ,server ,filepa_socket=FILEPA_SOCKET_DEFAULT ,uid_admin=0):
+    """uid_admin, a test argument, is the uid taken as the administrator's:
+    the owner the socket's directory must have, and the only uid whose
+    connections are accepted. In use it is root's, 0."""
     self.server = server
+    self.uid_admin = uid_admin
     self.filepa_socket = os.path.abspath(filepa_socket)
     self.socket = None
     self.list_thread = []
@@ -98,8 +102,8 @@ class ControlServer:
     if not os.path.isdir(directory):
       os.makedirs(directory ,mode=0o700 ,exist_ok=True)
     st = os.stat(directory)
-    if st.st_uid != 0 or stat.S_IMODE(st.st_mode) != 0o700:
-      raise OSError(errno.EPERM ,f"the control socket's directory {directory} is to be root's with mode 0700")
+    if st.st_uid != self.uid_admin or stat.S_IMODE(st.st_mode) != 0o700:
+      raise OSError(errno.EPERM ,f"the control socket's directory {directory} is to be {'root' if self.uid_admin == 0 else 'uid ' + str(self.uid_admin)}'s with mode 0700")
     if os.path.lexists(self.filepa_socket):
       probe = socket.socket(socket.AF_UNIX ,socket.SOCK_STREAM)
       try:
@@ -129,7 +133,7 @@ class ControlServer:
   def connection__serve(self ,connection):
     try:
       pid ,uid ,gid = struct.unpack("3i" ,connection.getsockopt(socket.SOL_SOCKET ,socket.SO_PEERCRED ,struct.calcsize("3i")))
-      if uid != 0:
+      if uid != self.uid_admin:
         connection.sendall((json.dumps(reply__error("EPERM" ,"the control socket accepts root alone")) + "\n").encode())
         return
       file = connection.makefile("rb")

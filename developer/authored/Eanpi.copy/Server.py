@@ -263,11 +263,12 @@ class Server:
       self.on_reader(self.mount__gone ,mount)
     self.out("unmount" ,os.fsdecode(mount.target))
 
-  def transfer(self ,request ,hook=None):
+  def transfer(self ,request ,hook=None ,observe=None):
     """Makes a transfer and returns its Result. hook, for tests, is called
-    at each point of the transfer, and after each journal record."""
+    at each point of the transfer, and after each journal record; observe,
+    for tests, is what the plan reads the system through."""
     import Transfer
-    result = Transfer.run(self ,request ,hook)
+    result = Transfer.run(self ,request ,hook ,observe)
     self.out("transfer" ,f"{request.id} {request.operation} {result.outcome}")
     return result
 
@@ -314,12 +315,13 @@ class Server:
   # ----------------------------------------
   # running
 
-  def run(self ,filepa_socket):
+  def run(self ,filepa_socket ,uid_admin=0):
     """Serves until stopped: the control socket on its own threads, and the
-    reading loop on this one."""
+    reading loop on this one. uid_admin, a test argument, is the uid the
+    control socket takes as the administrator's, root's in use."""
     import Control
     limit__raise()
-    self.control = Control.ControlServer(self ,filepa_socket)
+    self.control = Control.ControlServer(self ,filepa_socket ,uid_admin)
     self.control.start()
     try:
       self.loop()

@@ -34,9 +34,9 @@ def setup(dict_source ,dict_destination=None ,place=None):
   Fixture.tree__write(sd ,dict(dict_destination or {} ,to=None) ,owner)
   return place ,server ,source ,destination ,ss ,sd
 
-def transfer(server ,source ,destination ,list_item ,operation="move" ,collision="refuse" ,merge="skip" ,path=b"to" ,id="T1" ,hook=None):
+def transfer(server ,source ,destination ,list_item ,operation="move" ,collision="refuse" ,merge="skip" ,path=b"to" ,id="T1" ,hook=None ,observe=None):
   request = Transfer.Request(id ,operation ,source.target ,list_item ,destination.target ,path ,collision ,merge)
-  return server.transfer(request ,hook)
+  return server.transfer(request ,hook ,observe)
 
 def is__clean(mount):
   return os.listdir(f"/proc/self/fd/{mount.fd_stage}") == [] and os.listdir(f"/proc/self/fd/{mount.fd_journal}") == []
@@ -169,38 +169,31 @@ def test_same_mount_0(io):
     place.close()
 
 def test_cross_filesystem_0(io):
-  if Fixture.root__problem(): return Fixture.not_run("test_cross_filesystem_0" ,Fixture.root__problem())
-  place = Fixture.Place()
-  other = place.path("other")
-  os.mkdir(other)
-  subprocess.run(["mount" ,"-t" ,"tmpfs" ,"-o" ,"size=64m,mode=0700" ,"tmpfs" ,other] ,check=True)
+  """The copy path of a move between two file systems: the planner is told
+  the two stores do not share one, so the items are copied into the stage,
+  cloned or copied region by region, and the source deleted after. The copy
+  is real; only the planner's view of the file systems is given."""
+  place ,server ,source ,destination ,ss ,sd = setup({"a": None ,"a/d": None ,"a/d/f": b"f" ,"a/g": b"g"})
   try:
-    server = Server.Server()
-    source ,_ ,ss = Fixture.mount__record(place ,"source" ,server)
-    for name in ("store" ,"work"): os.mkdir(os.path.join(other ,name) ,0o700)
-    os.mkdir(os.path.join(other ,"store" ,"to"))
-    from Mount import ChannelRecord
-    server.mount__make(os.path.join(other ,"store") ,place.path("target_other") ,Fixture.owner() ,Fixture.map_uid() ,Fixture.map_gid() ,os.path.join(other ,"work") ,channel=ChannelRecord())
-    destination = server.mount__find(place.path("target_other"))
-    Fixture.tree__write(ss ,{"a": None ,"a/d": None ,"a/d/f": b"f" ,"a/g": b"g"})
     os.link(os.path.join(ss ,"a/g") ,os.path.join(ss ,"a/d/g2"))
     with open(os.path.join(ss ,"a/sparse") ,"wb") as f:
       f.seek(8 * 1024 * 1024)
       f.write(b"end")
     expected = Fixture.tree__read(os.path.join(ss ,"a"))
-    result = transfer(server ,source ,destination ,[b"a"])
-    st_sparse = os.lstat(os.path.join(other ,"store/to/a/sparse"))
+    ino_before = os.lstat(os.path.join(ss ,"a/g")).st_ino
+    result = transfer(server ,source ,destination ,[b"a"] ,observe=Fixture.observe__make(is__same_filesystem=False))
+    st_sparse = os.lstat(os.path.join(sd ,"to/a/sparse"))
     return Fixture.all__logged("test_cross_filesystem_0" ,[
       ("done" ,result.outcome == "done")
       ,("not one file system" ,result.plan.is__same_filesystem is False)
-      ,("at the destination" ,Fixture.tree__read(os.path.join(other ,"store/to/a")) == expected)
+      ,("at the destination" ,Fixture.tree__read(os.path.join(sd ,"to/a")) == expected)
+      ,("copied, not renamed" ,os.lstat(os.path.join(sd ,"to/a/g")).st_ino != ino_before)
       ,("source deleted" ,os.listdir(ss) == [])
-      ,("hard link kept" ,os.lstat(os.path.join(other ,"store/to/a/g")).st_ino == os.lstat(os.path.join(other ,"store/to/a/d/g2")).st_ino)
+      ,("hard link kept" ,os.lstat(os.path.join(sd ,"to/a/g")).st_ino == os.lstat(os.path.join(sd ,"to/a/d/g2")).st_ino)
       ,("hole kept" ,st_sparse.st_blocks * 512 < 1024 * 1024)
       ,("stage and journal empty" ,is__clean(destination))
     ])
   finally:
-    subprocess.run(["umount" ,"-l" ,other])
     place.close()
 
 def test_failure_undone_0(io):
