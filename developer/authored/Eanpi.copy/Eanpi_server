@@ -21,6 +21,10 @@ Usage: Eanpi_server <command> [argument ...]
 
 import sys ,os ,signal ,threading ,datetime
 
+# the modules beside this program, first: run under /usr/bin/python3 -IB, as
+# root's commands are, neither PYTHONPATH nor the script's directory is on the path
+sys.path.insert(0 ,os.path.dirname(os.path.realpath(__file__)))
+
 import Version
 import Server
 import Control

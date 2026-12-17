@@ -90,6 +90,27 @@ def mountinfo__unescape(text):
 def is__mount_point(path):
   return os.path.realpath(path) in mountinfo__list_point()
 
+def mountinfo__type(path):
+  """The file system type of the topmost mount at path, as text, or None.
+  In a mountinfo line the type follows the field '-'."""
+  point = os.path.realpath(path)
+  found = None
+  with open("/proc/self/mountinfo" ,"rb") as f:
+    for line in f:
+      field = line.rstrip(b"\n").split(b" ")
+      if len(field) > 4 and mountinfo__unescape(field[4]) == point and b"-" in field:
+        found = field[field.index(b"-") + 1].decode("utf-8" ,"replace")
+  return found
+
+def dead__end(target):
+  """Ends a dead Eanpi mount at target, lazily: one a server left when it
+  died, which answers ENOTCONN to everything, the stat of its root included.
+  The caller has made sure this server does not serve target. Returns
+  whether there was one."""
+  if mountinfo__type(target) != FILESYSTEM_TYPE: return False
+  Kernel.umount2(target ,Kernel.MNT_DETACH)
+  return True
+
 
 class Mount:
 
@@ -185,12 +206,14 @@ class Mount:
 
 def fuse__mount(mount):
   """Mounts the store at the mount's mount point through a new FUSE
-  connection. Returns its /dev/fuse descriptor."""
+  connection. Returns its /dev/fuse descriptor. A dead Eanpi mount at the
+  mount point, left by a server that died, is ended first."""
+  dead__end(mount.target)
   st = os.stat(mount.target)
   if not stat.S_ISDIR(st.st_mode):
     raise OSError(errno.ENOTDIR ,f"mount point {os.fsdecode(mount.target)} is not a directory")
   if is__mount_point(mount.target):
-    raise OSError(errno.EBUSY ,f"mount point {os.fsdecode(mount.target)} already has a mount (a dead Eanpi mount is ended with umount -l)")
+    raise OSError(errno.EBUSY ,f"mount point {os.fsdecode(mount.target)} already has a mount, and not a dead Eanpi mount")
   fd = os.open("/dev/fuse" ,os.O_RDWR | os.O_CLOEXEC)
   try:
     data = f"fd={fd},rootmode=40000,user_id=0,group_id=0,allow_other,default_permissions"

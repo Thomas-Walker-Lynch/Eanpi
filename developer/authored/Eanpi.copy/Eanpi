@@ -29,6 +29,10 @@ Exit status: 0 done, 1 refused, cancelled or an error, 2 wrong arguments.
 
 import sys ,os
 
+# the modules beside this program, first: run under /usr/bin/python3 -IB, as
+# root's commands are, neither PYTHONPATH nor the script's directory is on the path
+sys.path.insert(0 ,os.path.dirname(os.path.realpath(__file__)))
+
 import Version
 import Control
 

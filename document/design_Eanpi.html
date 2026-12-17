@@ -59,7 +59,7 @@
           The interface follows Man-In-Grey, as all of Account-Tree's does. A person asks for a transfer from Account-Tree's <RT·code>File transfer</RT·code> window, which composes a journal and hands it to Account-Tree's request gate. The guard decides authority from the account tree; the interpreter, under root, asks the server for the transfer over the control socket, which only root reaches. Account-Tree's plug routines and its administrator's tool reach the server the same way. The server is the one part that is not a function call: the kernel hands every operation on a mount to the process reading the mount's <RT·code>/dev/fuse</RT·code>, so a process must be there to answer for as long as the mount exists. Durable state is kept in databases, as Record says; the server keeps in memory only what serving needs.
         </p>
         <p>
-          The order of the work: first, atomic group transfers. Then Account-Tree's homes served by Eanpi in place of its idmapped mounts, the translation of database uids to system uids moving from the kernel's idmap into the server's id maps. Later, shares served by the file system, as its first property feature, in place of the Unix groups that stand in for them now.
+          The order of the work: first, Eanpi itself, with its atomic group transfers, built and tested apart from Account-Tree. Then Account-Tree's homes served by Eanpi in place of its idmapped mounts, all at once, the translation of database uids to system uids moving from the kernel's idmap into the server's id maps; a transfer holds requests only on mounts the server serves, so the group transfers between accounts come with it. Later, shares served by the file system, as its first property feature, in place of the Unix groups that stand in for them now.
         </p>
       </RT·section>
 
@@ -605,6 +605,13 @@
         </p>
       </RT·section>
 
+      <RT·section id="sec-pass-7">
+        <RT·name>Pass 7</RT·name>
+        <p>
+          Pass 7 readies Eanpi to be installed with Account-Tree. <RT·code>Eanpi_server</RT·code> and <RT·code>Eanpi</RT·code> put their own directory at the front of the import path, so that they run under <RT·code>/usr/bin/python3 -IB</RT·code>, as root's commands are run: isolated mode leaves both <RT·code>PYTHONPATH</RT·code> and the script's directory off the path. A mount made where a dead Eanpi mount is, one a server left when it died, now ends the dead mount first, lazily, as Mount says it is to; before, the stat of the mount point failed with <RT·code>ENOTCONN</RT·code>, and Account-Tree's attach after a restart of the server could not mount the homes again. The Order of work is corrected: every home moves to Eanpi at once, with no switch between idmapped mounts and Eanpi. The pass mark is set to <RT·code>PASS = 7</RT·code>.
+        </p>
+      </RT·section>
+
       <RT·section id="sec-order-of-work">
         <RT·name>Order of work</RT·name>
         <p>
@@ -614,8 +621,9 @@
           <li>Pass 3: the test arguments of <RT·code>document/design_test-sandbox.html</RT·code>, so that every test but the Mount tests runs under the developer account; the check <RT·code>permission</RT·code>.</li>
           <li>Pass 4: the storage records, in place of the journal file; the transfer directory on each storage; the point of no return after placing; recovery that verifies; <RT·code>storage_leaving</RT·code>, <RT·code>storage_gone</RT·code> and <RT·code>recover</RT·code>; and tests for a crash at every step, during recovery, and between the writes of Commit between two storages.</li>
           <li>Pass 5: the <RT·code>Eanpi_Test</RT·code> gate of <RT·code>document/design_test-sandbox.html</RT·code>, and the Mount tests moved to it; after it, every test runs under the developer account, with the gate installed for it.</li>
-          <li>In Account-Tree, with the system record: the transfer request through its gate, the <RT·code>File transfer</RT·code> window's queue and cancel, the calls from plug and unplug, the <RT·code>File system recover</RT·code> panel, and the Eanpi server's install and systemd unit. A switch for each storage, kept in Account-Tree's system database, says whether its homes are served by the idmapped mounts or by Eanpi, so a storage can be put back. The test storage first, then the child accounts of a storage in use, then its login account.</li>
-          <li>Then Account-Tree's homes served by Eanpi, in place of the idmapped mounts.</li>
+          <li>In Account-Tree: every home served by Eanpi, in place of the idmapped mounts, all at once; the server installed with Account-Tree and started by a systemd unit before logins; attach and the making of a child account mounting through the server, detach and deallocation ending mounts through it, and unplug telling it the storage is leaving or gone. A storage's accounts keep their data where it is, in <RT·code>account-data</RT·code>; only the mount at <RT·code>/home/&lt;account&gt;</RT·code> changes. There is no switch back to idmapped mounts, and no transfer between an Eanpi home and an idmapped one.</li>
+          <li>In Account-Tree: the transfer request through its gate, made by the server; the files window showing the accounts the window's account has authority over, and the server's refusals and results.</li>
+          <li>In Account-Tree, with the system record: the files window's queue and cancel, and the <RT·code>File system recover</RT·code> panel.</li>
         </ol>
       </RT·section>
 
@@ -647,7 +655,6 @@
       <RT·section id="sec-left-for-later">
         <RT·name>Left for later</RT·name>
         <ol>
-          <li>Account-Tree's homes served by Eanpi, in place of the idmapped mounts, after transfers are done.</li>
           <li>The database account and the record gate of Account-Tree's design, so that no root process opens a database. A storage database comes from a drive and is untrusted input; parsing it under an unprivileged account keeps a fault a crafted database reaches from giving root. The storage records of Eanpi are then opened through it too. For now the server opens them under root, as Account-Tree's request interpreter opens its databases.</li>
           <li>Keeping the mounts across a restart of the server: the server gives its <RT·code>/dev/fuse</RT·code> descriptors to systemd's file descriptor store, so the mounts stay and requests wait in the kernel while it restarts, and node ids are derived from what identifies an entry on disk, or kept in the system record, so the restarted server can answer the ids the kernel still holds.</li>
           <li>Shares served by the file system, as its first property feature, in place of Unix groups; then views by property.</li>
