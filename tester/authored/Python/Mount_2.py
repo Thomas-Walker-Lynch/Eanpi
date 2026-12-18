@@ -47,7 +47,7 @@ def attached__case(test_name ,is__map):
       ("held" ,held.get("ok") is True)
       ,("refused" ,result.outcome == "refused")
       ,("as attached, naming the item" ,[(r["reason"] ,r["entry"]) for r in refusal] == [("attached" ,"a/item")])
-      ,("naming the uid" ,bool(refusal) and f"uid {U['uid']}" in refusal[0]["detail"] and "thread" in refusal[0]["detail"])
+      ,("naming the process and uid" ,bool(refusal) and f"uid {U['uid']}" in refusal[0]["detail"] and ", pid " in refusal[0]["detail"])
       ,("nothing moved" ,is__unmoved)
       ,("the stand-in saw nothing" ,released.get("data") == b"item content")
       ,("made once released" ,result_after.outcome == "done" and os.path.exists(os.path.join(store ,"to" ,"item")))

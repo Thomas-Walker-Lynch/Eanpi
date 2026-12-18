@@ -24,7 +24,7 @@
     <RT·article>
       <RT·title
         author="Thomas Walker Lynch"
-        date="2026-12-14"
+        date="2026-12-18"
         title="Eanpi design">
       </RT·title>
 
@@ -289,7 +289,7 @@
             Under the wide hold, the transfer walks each item, without following any link, and refuses the whole transfer, placing nothing, when it finds any of the following. The refusal names each entry and the reason.
           </p>
           <ol>
-            <li><RT·code>attached</RT·code> : An entry of the closure, on either side, has a handle, issues 1 to 9 and 19. The refusal names the entry, and the thread id and uid that opened it.</li>
+            <li><RT·code>attached</RT·code> : An entry of the closure, on either side, has a handle, issues 1 to 9 and 19. The refusal names the entry, and the process that opened it: its program, its pid, the thread when not the process's main one, and the account it runs under, read from <RT·code>/proc</RT·code> when the plan is made, so a process that has since ended is named as ended.</li>
             <li><RT·code>not_found</RT·code> : An item is not there, or the destination directory is not.</li>
             <li><RT·code>ownership</RT·code> : An entry of the closure on the source side is not owned by the source mount's owner uid. The source account could not have transferred it itself.</li>
             <li><RT·code>permission</RT·code> : A side's account could not have done its part itself. As Each side's rights in Account-Tree's design requires, the source is read with the source account's rights and the destination written with the destination account's: each mount's owner, its inside uid and gid, against the mode, owner and group of each entry as the store holds them. The transfer works on the stores directly, past the kernel's <RT·code>default_permissions</RT·code>, so it makes the checks the kernel would have made. At the source: search on each directory from the mount's root to each item's parent; read on each file of the closure, and read and search on each directory of it; for a move, write and search on each directory an item is taken from, with the sticky bit's rule there, write on each directory moved, since its <RT·code>..</RT·code> changes, and for a move between two file systems, write on each directory of the closure, which is emptied. At the destination: search on each directory down to the destination directory; write and search on it, and on each directory an entry is placed in; for <RT·code>replace</RT·code> and <RT·code>merge</RT·code>, the sticky bit's rule on each entry replaced, and read, write and search on each directory replaced, which is emptied. Supplementary groups are not consulted; a share reaches an account's home through its own group. Authority over the accounts themselves, which account can transfer into which, is decided by Account-Tree's guard, before the request reaches the server.</li>
@@ -609,6 +609,13 @@
         <RT·name>Pass 7</RT·name>
         <p>
           Pass 7 readies Eanpi to be installed with Account-Tree. <RT·code>Eanpi_server</RT·code> and <RT·code>Eanpi</RT·code> put their own directory at the front of the import path, so that they run under <RT·code>/usr/bin/python3 -IB</RT·code>, as root's commands are run: isolated mode leaves both <RT·code>PYTHONPATH</RT·code> and the script's directory off the path. A mount made where a dead Eanpi mount is, one a server left when it died, now ends the dead mount first, lazily, as Mount says it is to; before, the stat of the mount point failed with <RT·code>ENOTCONN</RT·code>, and Account-Tree's attach after a restart of the server could not mount the homes again. The Order of work is corrected: every home moves to Eanpi at once, with no switch between idmapped mounts and Eanpi. The pass mark is set to <RT·code>PASS = 7</RT·code>.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-pass-8">
+        <RT·name>Pass 8</RT·name>
+        <p>
+          Pass 8 names the program that holds an entry open. The kernel gives a request the id of the thread that made it, which is what a handle keeps; the refusal <RT·code>attached</RT·code> said no more than that thread id and the uid, and a person could not tell which program to close. Now the plan reads the thread's status for its process, and that process's name, and says, for instance, <RT·code>by nautilus, pid 4321, thread 4325 (pool-spawner), under Thomas·developer (uid 2008), through /home/Thomas·developer</RT·code>. The reading is <RT·code>process</RT·code> on the plan's Observe, so a test can answer it; <RT·code>process__text</RT·code> takes the directory of <RT·code>/proc</RT·code> as a test argument. The pass mark is set to <RT·code>PASS = 8</RT·code>.
         </p>
       </RT·section>
 

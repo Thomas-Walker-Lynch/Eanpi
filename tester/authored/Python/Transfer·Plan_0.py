@@ -128,6 +128,35 @@ def test_attached_0(io):
   finally:
     place.close()
 
+def test_process_text_0(io):
+  """
+  process__text against a /proc made in a temporary directory: a thread of
+  another name than its program, the main thread, and a thread whose
+  process has ended.
+  """
+  import tempfile
+  with tempfile.TemporaryDirectory() as dirpa:
+    def proc(tid ,tgid ,comm):
+      os.mkdir(os.path.join(dirpa ,str(tid)))
+      with open(os.path.join(dirpa ,str(tid) ,"status") ,"w") as f: f.write(f"Name:\t{comm}\nTgid:\t{tgid}\nPid:\t{tid}\n")
+      with open(os.path.join(dirpa ,str(tid) ,"comm") ,"w") as f: f.write(comm + "\n")
+    proc(4321 ,4321 ,"nautilus")
+    proc(4325 ,4321 ,"pool-spawner")
+    proc(4326 ,4321 ,"nautilus")
+    uid = Fixture.OUTSIDE_UID
+    text_thread = Plan.process__text(4325 ,uid ,dirpa)
+    text_main = Plan.process__text(4321 ,uid ,dirpa)
+    text_same_name = Plan.process__text(4326 ,uid ,dirpa)
+    text_ended = Plan.process__text(9999 ,uid ,dirpa)
+    root = Plan.process__text(4321 ,0 ,dirpa)
+  return Fixture.all__logged("test_process_text_0" ,[
+    ("a thread of another name" ,text_thread == f"nautilus, pid 4321, thread 4325 (pool-spawner), under uid {uid}")
+    ,("the main thread" ,text_main == f"nautilus, pid 4321, under uid {uid}")
+    ,("a thread of the program's name" ,text_same_name == f"nautilus, pid 4321, thread 4326, under uid {uid}")
+    ,("ended" ,text_ended == f"a process now ended, thread 9999, under uid {uid}")
+    ,("an account by name" ,root.endswith("under root (uid 0)"))
+  ])
+
 def test_rename_numbering_0(io):
   place ,server ,source ,destination ,ss ,sd = setup(
     {"a": None ,"a/report.txt": b"r" ,"a/.bashrc": b"b" ,"a/archive.tar.gz": b"z" ,"a/plain": b"p"}

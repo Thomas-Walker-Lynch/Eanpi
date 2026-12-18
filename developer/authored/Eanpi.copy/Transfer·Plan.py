@@ -24,7 +24,7 @@ changes chosen values, to set up what an account cannot, such as an entry of
 another owner, a mount point, the immutable attribute or a full file system.
 """
 
-import os ,stat ,errno ,re
+import os ,stat ,errno ,re ,pwd
 
 import Kernel
 import Store
@@ -71,12 +71,54 @@ class Observe:
     """The statvfs of the file system holding the directory fd, at path."""
     return os.statvfs(fd)
 
+  def process(self ,tid ,uid):
+    """Words naming the process the thread tid belongs to, for a refusal:
+    its program, its pid, the thread when it is not the main one, and the
+    account it runs under."""
+    return process__text(tid ,uid)
+
   def is__same_filesystem(self ,mount_source ,mount_destination):
     """True when the two stores are reached through one mount of one file
     system, so a rename between them works."""
     return mount_source.mnt_id_store == mount_destination.mnt_id_store
 
 OBSERVE = Observe()
+
+
+def proc__read(path):
+  "the text of a file under /proc, stripped; None when it cannot be read, as when the process has ended"
+  try:
+    with open(path ,"rb") as file:
+      return file.read().decode("utf-8" ,"replace").strip()
+  except OSError:
+    return None
+
+def process__text(tid ,uid ,dirpa_proc="/proc"):
+  """
+  The process a FUSE request came from, in words: nautilus, pid 4321,
+  thread 4325 (pool-spawner), under Thomas·developer (uid 2008). The kernel
+  gives a request the id of the thread that made it; the thread's status
+  names its thread group, the process, whose comm is the program's name.
+  A thread's own comm is shown only when it differs from the program's. The
+  process can have ended between the handle's opening and this reading.
+  """
+  try:
+    account = f"{pwd.getpwuid(uid).pw_name} (uid {uid})"
+  except KeyError:
+    account = f"uid {uid}"
+  status = proc__read(f"{dirpa_proc}/{tid}/status")
+  if status is None:
+    return f"a process now ended, thread {tid}, under {account}"
+  tgid = tid
+  for line in status.splitlines():
+    if line.startswith("Tgid:"):
+      tgid = int(line.split()[1]); break
+  program = proc__read(f"{dirpa_proc}/{tgid}/comm") or "an unnamed program"
+  text = f"{program}, pid {tgid}"
+  if tgid != tid:
+    thread = proc__read(f"{dirpa_proc}/{tid}/comm")
+    text += f", thread {tid}" + (f" ({thread})" if thread and thread != program else "")
+  return f"{text}, under {account}"
 
 
 class Request:
@@ -561,7 +603,7 @@ def make(mount_source ,mount_destination ,request ,dict_attached=None ,observe=N
     # attached, on either side
     for path ,key in plan.list_entry_source + plan.list_entry_destination:
       for target ,pid ,uid in m.dict_attached.get(key ,()):
-        m.refuse("attached" ,path ,f"open through {os.fsdecode(target)} by thread {pid}, uid {uid}")
+        m.refuse("attached" ,path ,f"by {m.observe.process(pid ,uid)}, through {os.fsdecode(target)}")
     for path ,key in plan.list_entry_source:
       plan.set_key_hold.add(key)
     # each side's rights
