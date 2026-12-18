@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>How to install the Eanpi_Test gate</title>
+    <script>
+      {
+        let dirpr_library = null;
+        try{ dirpr_library = localStorage.getItem("RT.dirpr_library"); }catch(e){}
+        window.RT = window.RT || {};
+        RT.dirpr_library = RT.dirpr_library || dirpr_library || "https://style.ReasoningTechnology.com/Manuscript";
+        document.write('<script src="' + RT.dirpr_library + '/Core/RT-Manuscript_make.js"><\/script>');
+      }
+    </script>
+    <script>
+      window.RT.theme_preference('inverse_wheat');
+      window.RT.load('Layout/paginate');
+      window.RT.load('Layout/article_tech_ref');
+      window.RT.load('Element/theme_selector');
+    </script>
+  </head>
+  <body>
+    <RT·theme-selector></RT·theme-selector>
+    <RT·article>
+      <RT·title
+        author="Thomas Walker Lynch"
+        date="2026-12-16"
+        title="How to install the Eanpi_Test gate">
+      </RT·title>
+
+      <RT·TOC level="1"></RT·TOC>
+
+      <RT·section>
+        <RT·name>Purpose</RT·name>
+        <p>
+          Eanpi's tests run under the tester's own account, with no root rights. Most of them fake what the system would supply, through test arguments on the functions under test. Five cannot: <RT·code>Mount_0</RT·code> to <RT·code>Mount_4</RT·code> check what the real kernel does with a FUSE mount, and a fake kernel only says what the kernel was believed to do. Pass 1's fake held that a request held when the server died fails with <RT·code>ENOTCONN</RT·code>; the real mount showed <RT·code>ECONNABORTED</RT·code>.
+        </p>
+        <p>
+          The Mount tests need three things an account without root's rights does not have:
+        </p>
+        <ol>
+          <li>a FUSE mount, made and ended, which takes <RT·code>CAP_SYS_ADMIN</RT·code>;</li>
+          <li>processes under other accounts, with chosen groups, that touch the mount as another user would;</li>
+          <li>the power to signal those processes, to kill one whose request the server holds and to interrupt another.</li>
+        </ol>
+        <p>
+          These go through a Man-In-Grey gate, <RT·code>Eanpi_Test__Gate·Sandbox</RT·code>, whose instruction language, Sandbox, does this work in the test directory and nothing more. No instruction takes a path outside the sandbox, a uid, an account name of the asker's choosing, or a program to run. A test suite is never given root. This document says how to install the gate, what it needs, and how to check each need. <RT·code>document/design_test-sandbox.html</RT·code> gives the design.
+        </p>
+      </RT·section>
+
+      <RT·section>
+        <RT·name>What the gate does</RT·name>
+        <p>
+          The Sandbox language has six instructions:
+        </p>
+        <ol>
+          <li><RT·code>sandbox__mount</RT·code>: make a FUSE mount at <RT·code>mount_&lt;k&gt;</RT·code> in the sandbox, <RT·code>tester/scratchpad/sandbox/</RT·code>, and hand back its <RT·code>/dev/fuse</RT·code> descriptor, so a server run by the test under the tester's account serves it.</li>
+          <li><RT·code>sandbox__unmount</RT·code>: end a mount this gate made for this account.</li>
+          <li><RT·code>account__make</RT·code>: make a temporary account, <RT·code>eanpi_test_&lt;uid&gt;_&lt;k&gt;</RT·code>, with no home, no login shell, a locked password, and an expiry date the next day. The gate chooses the name and the uid.</li>
+          <li><RT·code>account__make_joining</RT·code>: the same, the new account joining the group of another of this account's temporary accounts.</li>
+          <li><RT·code>account__stand_in</RT·code>: start a stand-in, a fixed program installed with the gate, under a temporary account. It does file operations beneath the sandbox on the test's request, so the test sees the mount as another user would.</li>
+          <li><RT·code>sandbox__clear</RT·code>: kill the temporary accounts' processes, end the gate's mounts, delete the temporary accounts and their groups. The tests run it first and last.</li>
+        </ol>
+        <p>
+          A temporary account cannot outlive the next use of the gate by more than a day, whatever happened to the test that made it.
+        </p>
+      </RT·section>
+
+      <RT·section>
+        <RT·name>What is installed</RT·name>
+        <p>
+          <RT·code>consumer/Eanpi_Test/Eanpi_Test_install</RT·code>, run under root, installs into <RT·code>/usr/local/lib/Eanpi_Test</RT·code>, owned by root and writable by no other account:
+        </p>
+        <ol>
+          <li>the Sandbox language's files, its guard and interpreter among them, and the stand-in, from <RT·code>consumer/Eanpi_Test/</RT·code>;</li>
+          <li><RT·code>Man_In_Grey/</RT·code>, the modules of Man-In-Grey the guard and interpreter import, from the project's dependency on Man-In-Grey;</li>
+          <li><RT·code>Eanpi_Test__Gate/Eanpi_Test__Gate·Sandbox</RT·code>, the gate, setuid and setgid root, mode 6755, from <RT·code>consumer/Eanpi_Test__Gate/</RT·code>.</li>
+        </ol>
+        <p>
+          The guard's constraints are predicates written at the top of its file at install time, given <RT·code>for &lt;account&gt;</RT·code>: that account alone can use the gate; its sandbox is this checkout's <RT·code>tester/scratchpad/sandbox</RT·code>, by its real path; its temporary accounts take 64 uids and gids from 65600; and it can have 8 temporary accounts and 8 mounts at once. Installed again without <RT·code>for</RT·code>, the gate keeps the constraints it has.
+        </p>
+      </RT·section>
+
+      <RT·section>
+        <RT·name>Requirement</RT·name>
+        <p>
+          Each of these is checked by the installer or by the gate's guard, which refuses and says why. Checking them first saves a round trip.
+        </p>
+
+        <RT·section>
+          <RT·name>Eanpi built and promoted</RT·name>
+          <p>
+            The installer installs from <RT·code>consumer/</RT·code>, so the developer has run <RT·code>build "*"</RT·code> and <RT·code>promote write</RT·code>. The gate itself is built by the <RT·code>Eanpi_Test__Gate.make</RT·code> namespace, from Man-In-Grey's <RT·code>Gate.lib.c</RT·code>.
+          </p>
+          <RT·code>
+            > ls consumer/Eanpi_Test consumer/Eanpi_Test__Gate
+          </RT·code>
+        </RT·section>
+
+        <RT·section>
+          <RT·name>Man-In-Grey linked</RT·name>
+          <p>
+            Man-In-Grey is cloned beside Eanpi, built and promoted there, and its <RT·code>consumer/</RT·code> linked into Eanpi, as <RT·code>shared/project-dependency/Man-In-Grey.init</RT·code> says:
+          </p>
+          <RT·code>
+            > cd $REPO_HOME/shared/project-dependency
+            > ln -s project/Man-In-Grey/consumer Man-In-Grey
+            > ls Man-In-Grey/Man_In_Grey Man-In-Grey/Man_In_Grey__Gate
+          </RT·code>
+          <p>
+            Take the role on again after making the link: the <RT·code>.init</RT·code> files are read when a role is taken on.
+          </p>
+        </RT·section>
+
+        <RT·section>
+          <RT·name>cbor2 in both Pythons</RT·name>
+          <p>
+            The gate starts its guard and interpreter with <RT·code>/usr/bin/python3</RT·code>, and the tests run under the project's Python. Both import <RT·code>cbor2</RT·code>, the encoding of journals and of the stand-in's messages. Account-Tree's gate needs it in <RT·code>/usr/bin/python3</RT·code> too, so a system running Account-Tree has it there already.
+          </p>
+          <RT·code>
+            > /usr/bin/python3 -c 'import cbor2'
+            > python3 -c 'import cbor2'
+          </RT·code>
+          <p>
+            Silence from each says it is there. The project's Python takes it with <RT·code>python3 -m pip install cbor2</RT·code>; the system's Python takes it from the distribution's packages.
+          </p>
+        </RT·section>
+
+        <RT·section>
+          <RT·name>FUSE</RT·name>
+          <RT·code>
+            > ls -l /dev/fuse
+          </RT·code>
+        </RT·section>
+
+        <RT·section>
+          <RT·name>setuid honoured where the gate is installed</RT·name>
+          <p>
+            The kernel ignores the setuid bit on a file system mounted <RT·code>nosuid</RT·code>, and the installer refuses one. <RT·code>/usr/local/lib</RT·code> is on the system's own file system, which is not mounted so on an ordinary system:
+          </p>
+          <RT·code>
+            > findmnt -no OPTIONS -T /usr/local/lib
+          </RT·code>
+          <p>
+            The output lacks <RT·code>nosuid</RT·code>.
+          </p>
+        </RT·section>
+
+        <RT·section>
+          <RT·name>The uids of the temporary accounts free</RT·name>
+          <p>
+            The temporary accounts and their groups are made with uids and gids from 65600 to 65663. These are to be used by no other account and no other group, so that a file a temporary account leaves behind can belong to nothing but a temporary account. The range sits above Account-Tree's system uids, 2000 to 59999, above the uids systemd gives out dynamically, which end at 65519, and above <RT·code>nobody</RT·code>, 65534; on an ordinary system nothing uses it. Nothing needs doing to meet the requirement but to see that nothing uses it:
+          </p>
+          <RT·code>
+            > getent passwd | awk -F: '$3 >= 65600 && $3 <= 65663 {print "account" ,$1 ,$3}'
+            > getent group  | awk -F: '$3 >= 65600 && $3 <= 65663 {print "group" ,$1 ,$3}'
+          </RT·code>
+          <p>
+            No output: the range is free. Lines naming <RT·code>eanpi_test_…</RT·code> accounts are this gate's own, left by a test, and are allowed. Any other line names an account or a group in the way; the installer then refuses, naming it. Either give the gate another range, starting at a number from which 64 are free, checked with the same commands:
+          </p>
+          <RT·code>
+            # consumer/Eanpi_Test/Eanpi_Test_install install for Thomas·developer uid 70000
+          </RT·code>
+          <p>
+            or move the account or group in the way, when it is one of yours.
+          </p>
+        </RT·section>
+
+        <RT·section>
+          <RT·name>No other account can change the way to the sandbox</RT·name>
+          <p>
+            The gate makes mounts and starts stand-ins in the sandbox, with root's rights. Were any directory on the way to it writable by another account, that account could put something else in the sandbox's place, between the gate's check and its act, and have root's work land there. So the guard, and the interpreter again when it acts, opens the sandbox one directory at a time from <RT·code>/</RT·code>, following no symbolic link, and refuses when any of them, the sandbox included:
+          </p>
+          <ol>
+            <li>is owned by an account other than root and the account the tests run under; or</li>
+            <li>is writable by its group or by other accounts.</li>
+          </ol>
+          <p>
+            Nothing in the setup makes this so; it is how the directories were made. Directories made under a umask of <RT·code>022</RT·code>, the usual one, are mode 0755, which passes. A umask of <RT·code>002</RT·code>, which some systems give each account, makes them 0775, writable by the group, which fails; so does a checkout copied or unpacked with its modes kept from a system that used <RT·code>002</RT·code>. The tests make the sandbox itself, mode 0755, when it is missing. To see the way, from the role shell:
+          </p>
+          <RT·code>
+            > p=$(realpath $REPO_HOME/tester/scratchpad)
+            > while :; do stat -c '%A %U %n' "$p"
+            >   [ "$p" = / ] && break; p=$(dirname "$p"); done
+          </RT·code>
+          <p>
+            Each line is to show an owner of <RT·code>root</RT·code> or the tester's account, and no <RT·code>w</RT·code> in the sixth or ninth place of the mode. A directory with one is put right by its owner, under that account, or under root for root's:
+          </p>
+          <RT·code>
+            > chmod go-w &lt;directory&gt;
+          </RT·code>
+          <p>
+            Under Account-Tree, the home <RT·code>/home/Thomas·developer</RT·code> is the account's own, mode 0700, and passes.
+          </p>
+        </RT·section>
+      </RT·section>
+
+      <RT·section>
+        <RT·name>Installing</RT·name>
+        <p>
+          Under root, in a terminal of its own, outside the editor, from the top of the checkout. Name the account the tests run under:
+        </p>
+        <RT·code>
+          # cd /home/Thomas·developer/project/Eanpi
+          # consumer/Eanpi_Test/Eanpi_Test_install preview install for Thomas·developer
+          # consumer/Eanpi_Test/Eanpi_Test_install install for Thomas·developer
+        </RT·code>
+        <p>
+          <RT·code>preview</RT·code> lists the constraints it would write and each file it would install, and changes nothing. Install again after a pass that changes the Sandbox language; the pass says so. <RT·code>Eanpi_Test_install remove</RT·code> takes the installation away, when no temporary account is left.
+        </p>
+      </RT·section>
+
+      <RT·section>
+        <RT·name>Running the tests</RT·name>
+        <RT·code>
+          > ./setup tester
+          > test_all run
+        </RT·code>
+        <p>
+          <RT·code>Sandbox_0</RT·code> tests the gate itself, and runs before the Mount tests. A Mount test that cannot run fails, and writes to the test log, <RT·code>tester/scratchpad/Mosaic_log.txt</RT·code>, a line beginning <RT·code>not run:</RT·code> with the reason: no <RT·code>/dev/fuse</RT·code>, no gate installed, or the guard's refusal in its own words. The other tests do not need the gate, and pass without it.
+        </p>
+        <p>
+          A test that dies partway can leave temporary accounts, stand-ins and mounts. The next test with a mount clears them first; to clear them at once, in the tester role:
+        </p>
+        <RT·code>
+          > consumer/Eanpi_Test/Eanpi_Test_sandbox clear
+        </RT·code>
+      </RT·section>
+
+      <RT·section>
+        <RT·name>What a refusal means</RT·name>
+        <ol>
+          <li><RT·code>the gate's client does not import (No module named 'cbor2')</RT·code>: the project's Python lacks <RT·code>cbor2</RT·code>, or Man-In-Grey is not linked; see cbor2 in both Pythons and Man-In-Grey linked.</li>
+          <li><RT·code>&lt;directory&gt; is writable by group or other accounts</RT·code>: see No other account can change the way to the sandbox.</li>
+          <li><RT·code>&lt;directory&gt; is owned by uid &lt;n&gt;, neither root nor the gate invoking account</RT·code>: the checkout is reached through a directory of another account; the tests are to run under the account that owns the checkout.</li>
+          <li><RT·code>the account &lt;name&gt; has the number &lt;n&gt;, in the range for temporary accounts</RT·code>: see The uids of the temporary accounts free.</li>
+          <li><RT·code>gate invoking account '&lt;name&gt;' is not allowed to give journals to this gate</RT·code>: the gate was installed for another account, or without <RT·code>for</RT·code>; install it again with <RT·code>for</RT·code> the account the tests run under.</li>
+          <li><RT·code>/usr/local/lib is on a file system mounted nosuid</RT·code>, from the installer: see setuid honoured where the gate is installed.</li>
+        </ol>
+      </RT·section>
+
+      <RT·section>
+        <RT·name>Under Account-Tree's Eanpi homes</RT·name>
+        <p>
+          Once Account-Tree serves its homes through Eanpi, a checkout in a home sits on an Eanpi mount, and the sandbox mounts the tests make are mounts inside it. That is a mount on a directory, which a FUSE file system allows, and nothing in the gate depends on what serves the directories above the sandbox, but it has not yet been tried.
+        </p>
+      </RT·section>
+
+    </RT·article>
+  </body>
+</html>
