@@ -6,8 +6,10 @@ Transfer_0
 Copies and moves on temporary stores, through the server with ChannelRecord
 mounts: within one file system, and between two (a tmpfs, under root); hard
 links within the group kept; holes kept; times and user attributes kept;
-replace, rename and merge; owners given; a failure before commit undone; a
-cancel; nodes of entries that left a mount answering ENOENT.
+replace, rename and merge; owners given; a failure before commit undone,
+whether an OSError or a failure no check foresaw; a cancel; nodes of entries
+that left a mount answering ENOENT; a file whose time is past the year 2262;
+the sanity checks' warnings in the result, whether done or refused.
 
 Under root the destination mount has an owner of its own, so the change of
 owner is seen; under another account both owners are that account.
@@ -216,6 +218,76 @@ def test_failure_undone_0(io):
     finally:
       place.close()
   return Fixture.all__logged("test_failure_undone_0" ,list_result)
+
+def test_failure_unforeseen_0(io):
+  """A failure that is not an OSError, such as a fault in the server's own
+  code, still gives a result: error EIO, naming the exception, with its
+  traceback for the log, and the transfer undone."""
+  list_result = []
+  for operation in ("move" ,"copy"):
+    place ,server ,source ,destination ,ss ,sd = setup({"a": None ,"a/f": b"f" ,"b": None ,"b/g": b"g"} ,{"to/old": b"old"})
+    try:
+      before_source ,before_destination = Fixture.tree__read(ss) ,Fixture.tree__read(sd)
+      def hook(point):
+        if point == "staged": raise RuntimeError("injected")
+      result = transfer(server ,source ,destination ,[b"a/f" ,b"b/g"] ,operation=operation ,hook=hook)
+      list_result += [
+        (f"{operation}: error EIO" ,result.outcome == "error" and result.error == "EIO")
+        ,(f"{operation}: the message names the exception" ,"RuntimeError: injected" in result.message)
+        ,(f"{operation}: a traceback for the log" ,"Traceback" in result.trace)
+        ,(f"{operation}: the reply has no traceback" ,"trace" not in result.record())
+        ,(f"{operation}: source as it was" ,Fixture.tree__read(ss) == before_source)
+        ,(f"{operation}: destination as it was" ,Fixture.tree__read(sd) == before_destination)
+        ,(f"{operation}: stage empty, no open transfer" ,is__clean(destination))
+        ,(f"{operation}: hold ended" ,not server.hold.is__active())
+        ,(f"{operation}: no transfer running" ,server.transfer_running is None)
+      ]
+    finally:
+      place.close()
+  return Fixture.all__logged("test_failure_unforeseen_0" ,list_result)
+
+TIME_FAR = 12_000_000_000_000_000_000   # in the year 2350, past what a signed 64-bit count of nanoseconds holds
+
+def test_time_far_0(io):
+  """A file whose modification time is past the year 2262 is moved and
+  copied, its time kept. Before pass 9 its time did not fit the record's
+  integer, and the transfer ended with an exception."""
+  list_result = []
+  for operation in ("move" ,"copy"):
+    place ,server ,source ,destination ,ss ,sd = setup({"a": None ,"a/f": b"f"})
+    try:
+      os.utime(os.path.join(ss ,"a/f") ,ns=(TIME_FAR ,TIME_FAR))
+      os.utime(os.path.join(ss ,"a") ,ns=(TIME_FAR ,TIME_FAR))
+      result = transfer(server ,source ,destination ,[b"a"] ,operation=operation)
+      st_f = os.lstat(os.path.join(sd ,"to/a/f"))
+      st_a = os.lstat(os.path.join(sd ,"to/a"))
+      list_result += [
+        (f"{operation}: done" ,result.outcome == "done")
+        ,(f"{operation}: the file's time kept" ,st_f.st_mtime_ns == TIME_FAR)
+        ,(f"{operation}: the directory's time kept" ,st_a.st_mtime_ns == TIME_FAR)
+        ,(f"{operation}: stage empty, no open transfer" ,is__clean(destination))
+      ]
+    finally:
+      place.close()
+  return Fixture.all__logged("test_time_far_0" ,list_result)
+
+def test_warning_0(io):
+  """A transfer of a file whose time is damaged is made, and its result
+  carries the warning; a refused one carries it too."""
+  place ,server ,source ,destination ,ss ,sd = setup({"a": None ,"a/f": b"f" ,"b": None ,"b/g": b"g"} ,{"to/g": b"there"})
+  try:
+    os.utime(os.path.join(ss ,"a/f") ,ns=(TIME_FAR ,TIME_FAR))
+    os.utime(os.path.join(ss ,"b/g") ,ns=(0 ,0))
+    done = transfer(server ,source ,destination ,[b"a/f"]).record()
+    refused = transfer(server ,source ,destination ,[b"b/g"] ,id="T2").record()
+    return Fixture.all__logged("test_warning_0" ,[
+      ("done" ,done["status"] == "done")
+      ,("warned of the far time" ,[(w["reason"] ,w["entry"]) for w in done["warning"]] == [("time_future" ,"a/f")])
+      ,("refused, by the collision" ,refused["status"] == "refused")
+      ,("warned of the early time" ,[(w["reason"] ,w["entry"]) for w in refused["warning"]] == [("time_early" ,"b/g")])
+    ])
+  finally:
+    place.close()
 
 def test_cancel_0(io):
   place ,server ,source ,destination ,ss ,sd = setup({"a": None ,"a/f": b"f"})

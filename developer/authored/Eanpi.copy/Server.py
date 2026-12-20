@@ -353,7 +353,8 @@ class Server:
     for tests, is what the plan reads the system through."""
     import Transfer
     result = Transfer.run(self ,request ,hook ,observe)
-    self.out("transfer" ,f"{request.id} {request.operation} {result.outcome}")
+    self.out("transfer" ,f"{request.id} {request.operation} {result.outcome}" + (f": {result.message}" if result.outcome == "error" else ""))
+    for line in result.trace.splitlines(): self.out("trace" ,line)
     return result
 
   def cancel(self ,id):

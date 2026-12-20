@@ -113,6 +113,15 @@ def time__now():
 Fact = Plan.Fact
 
 
+def time__record(ns):
+  """A file's time in nanoseconds as the record keeps it: a signed 64-bit
+  integer, the time taken modulo 2**64. A file system can hold a time past
+  the year 2262, which SQLite's integer cannot, and the record compares a
+  time, never reads one back as a time, so two times agree in the record
+  when they agree on the disk. A time within the range is kept as it is."""
+  return ((ns + (1 << 63)) % (1 << 64)) - (1 << 63)
+
+
 class Record:
   """One storage's record, open."""
 
@@ -178,7 +187,7 @@ class Record:
       for f in plan.list_fact:
         c.execute(
           "INSERT INTO entry VALUES (? ,? ,? ,? ,? ,? ,? ,? ,? ,? ,?)"
-          ,(request.id ,f.side ,f.path ,f.key[0] ,f.key[1] ,f.kind ,f.size ,f.mtime_ns ,f.uid ,f.gid ,f.mode)
+          ,(request.id ,f.side ,f.path ,f.key[0] ,f.key[1] ,f.kind ,f.size ,time__record(f.mtime_ns) ,f.uid ,f.gid ,f.mode)
         )
       for name in LIST_PATH:
         for seq ,path in enumerate(getattr(plan ,"list_" + name)):

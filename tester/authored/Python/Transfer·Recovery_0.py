@@ -191,6 +191,38 @@ def choose(choice ,point="place 1" ,damage=damage__stage):
   finally:
     place.close()
 
+def test_time_far_0(io):
+  """A transfer of a file whose time is past the year 2262, crashed before
+  and after the point of no return, is recovered: undone, or finished, with
+  the time checked against the record and kept."""
+  far = 12_000_000_000_000_000_000
+  list_condition = []
+  for point ,want in (("staged" ,"before") ,("committed" ,"after")):
+    place ,server ,source ,destination = setup()
+    try:
+      os.utime(os.path.join(place.store__path("source") ,"a/f") ,ns=(far ,far))
+      before = state(place)
+      is__crashed = transfer__crash(server ,source ,destination ,"move" ,point)
+      server__drop(server)
+      server_again = Server.Server()
+      error = None
+      try:
+        for name in ("source" ,"destination"): mount__again(place ,server_again ,name)
+      except OSError as e:
+        error = e
+      destination_again = server_again.mount__find_store(place.store__path("destination"))
+      at = os.path.join(place.store__path("source") ,"a/f") if want == "before" else os.path.join(place.store__path("destination") ,"to/f")
+      list_condition += [
+        (f"crash at {point}: crashed" ,is__crashed)
+        ,(f"crash at {point}: recovered, no error" ,error is None and server_again.list_recovery_pending == [])
+        ,(f"crash at {point}: {'undone' if want == 'before' else 'finished'}" ,(state(place) == before) == (want == "before"))
+        ,(f"crash at {point}: the time kept" ,os.lstat(at).st_mtime_ns == far)
+        ,(f"crash at {point}: clean" ,destination_again is not None and Fixture.is__clean(destination_again))
+      ]
+    finally:
+      place.close()
+  return Fixture.all__logged("test_time_far_0" ,list_condition)
+
 def test_verify_0(io):
   before ,after ,_ = expected("move")
   e_rollback ,o_rollback ,s_rollback ,c_rollback ,r_rollback ,x_rollback ,w_rollback = choose("rollback")

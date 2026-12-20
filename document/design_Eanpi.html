@@ -309,6 +309,25 @@
           </p>
         </RT·section>
 
+        <RT·section id="sec-sanity-check">
+          <RT·name>Sanity check</RT·name>
+          <p>
+            The same walk makes sanity checks on each entry of the group on the source side, the entries the transfer carries. A sanity check warns, and does not refuse: the entry is carried as it is, and the warning names it, so a person can repair it, before the transfer or after. The warnings are in the result whatever the outcome, so a person repairing what refused a transfer learns of them too.
+          </p>
+          <ol>
+            <li><RT·code>time_future</RT·code> : The entry's modification time is more than a day after the time now. The margin passes over a clock a little fast, here or on the machine the file came from.</li>
+            <li><RT·code>time_early</RT·code> : The entry's modification time is before UTC 1980-01-01, the start of the FAT file system's clock: earlier than any file a phone or a camera makes, and near the zero a time takes when a copy did not keep it or a clock was not set.</li>
+            <li><RT·code>name_encoding</RT·code> : The entry's name is not UTF-8.</li>
+            <li><RT·code>name_control</RT·code> : The entry's name holds a control character, such as a newline.</li>
+          </ol>
+          <p>
+            Damaged times are the case these were made for: a directory copied from a phone was found dated in the year 4453603. A time is given in the warning in UTC; one past what the C library can show as a date is given as a count of seconds. The time now is read through the planner's Observe, <RT·code>time_now_ns</RT·code>, so a test does not depend on the clock.
+          </p>
+          <p>
+            Why warn rather than refuse: the transfer's work is to carry the group faithfully, and an entry with a damaged time or name is carried faithfully; refusing would hold back the whole group, all the entries that are sound, for a fault the transfer neither made nor worsens, and would leave the person to repair it in the source account before anything moved. A warning names the entry where it lands, where it is repaired the same way. A check that is to refuse instead is moved from the sanity checks to the refusals of Check.
+          </p>
+        </RT·section>
+
         <RT·section id="sec-link">
           <RT·name>Link</RT·name>
           <p>
@@ -397,7 +416,7 @@
               <li><RT·code>transfer_item</RT·code> : the items, in order.</li>
               <li><RT·code>placement</RT·code> : one row for each placement: its number, its source and destination paths, its kind, the source's device and inode numbers, whether it replaces an entry, and that entry's device and inode numbers.</li>
               <li><RT·code>placement_mode</RT·code> : the mode a placement gives each entry below it, where the plan sets one.</li>
-              <li><RT·code>entry</RT·code> : one row for each entry of the closure, on either side: its path, device and inode numbers, kind, size, modification time, owner, group and mode, as the plan found them.</li>
+              <li><RT·code>entry</RT·code> : one row for each entry of the closure, on either side: its path, device and inode numbers, kind, size, modification time, owner, group and mode, as the plan found them. The modification time is kept in nanoseconds, taken modulo 2<sup>64</sup> as a signed 64-bit integer, by <RT·code>time__record</RT·code>: a file system can hold a time past the year 2262, which SQLite's integer cannot, and recovery compares the time on the disk with the record, never reading the record's time back as a time, so it compares the two the same way.</li>
               <li><RT·code>plan_path</RT·code> : the plan's lists of paths a move deletes or passes over: links the destination has already, source directories a merge empties, items dropped, and entries a merge left.</li>
               <li><RT·code>transfer_log</RT·code> : one row for each event, by a series number: the time, the event, and a line for a person.</li>
             </ol>
@@ -443,7 +462,7 @@
         <RT·section id="sec-result">
           <RT·name>Result</RT·name>
           <p>
-            A transfer answers with its outcome, <RT·code>done</RT·code>, <RT·code>refused</RT·code> or <RT·code>cancelled</RT·code>, and lists what it placed, each from its source path to its destination path, the items it dropped, the entries a merge left at the source, the links it reported, and the bits it cleared, so that the person can see what was done, and a mistaken transfer can be put right, issue 29.
+            A transfer answers with its outcome, <RT·code>done</RT·code>, <RT·code>refused</RT·code> or <RT·code>cancelled</RT·code>, and lists what it placed, each from its source path to its destination path, the items it dropped, the entries a merge left at the source, the links it reported, and the bits it cleared, so that the person can see what was done, and a mistaken transfer can be put right, issue 29. Whatever the outcome, it gives the sanity checks' warnings, under <RT·code>warning</RT·code>, each with its reason, entry and detail.
           </p>
         </RT·section>
       </RT·section>
@@ -452,6 +471,9 @@
         <RT·name>Control socket</RT·name>
         <p>
           The control socket is internal to the system: Account-Tree's request interpreter, its administrator's tool and its plug routines reach the server on it, all under root. A person's program does not; it asks through Account-Tree's gate. The server listens on a Unix stream socket, <RT·code>/run/Eanpi/control.sock</RT·code>, in a directory owned by root with mode 0700, and checks the uid of each connection with <RT·code>SO_PEERCRED</RT·code>, accepting root alone. Each message is one JSON object on one line, and each request has one reply. A reply has a <RT·code>status</RT·code>: <RT·code>ok</RT·code> or, for a transfer, its outcome; or <RT·code>error</RT·code>, with an <RT·code>error</RT·code> naming the errno or the reason, and a <RT·code>message</RT·code> for a person.
+        </p>
+        <p>
+          Every request is answered, and the connection is never closed without a reply. A failure in the server that no check foresaw, an exception that is not an <RT·code>OSError</RT·code>, is answered as <RT·code>error</RT·code> <RT·code>EIO</RT·code>, with a message that begins <RT·code>the server failed:</RT·code> and names the exception and its text; for a transfer, the transfer is undone first, as for any failure before the point of no return. The traceback goes to the server's log, one line tagged <RT·code>trace</RT·code> for each line of it, and not into the reply. A reply that cannot be written as JSON is replaced by an <RT·code>EIO</RT·code> error saying so.
         </p>
         <ol>
           <li><RT·code>version</RT·code> : the server's version.</li>
@@ -616,6 +638,26 @@
         <RT·name>Pass 8</RT·name>
         <p>
           Pass 8 names the program that holds an entry open. The kernel gives a request the id of the thread that made it, which is what a handle keeps; the refusal <RT·code>attached</RT·code> said no more than that thread id and the uid, and a person could not tell which program to close. Now the plan reads the thread's status for its process, and that process's name, and says, for instance, <RT·code>by nautilus, pid 4321, thread 4325 (pool-spawner), under Thomas·developer (uid 2008), through /home/Thomas·developer</RT·code>. The reading is <RT·code>process</RT·code> on the plan's Observe, so a test can answer it; <RT·code>process__text</RT·code> takes the directory of <RT·code>/proc</RT·code> as a test argument. The pass mark is set to <RT·code>PASS = 8</RT·code>.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-pass-9">
+        <RT·name>Pass 9</RT·name>
+        <p>
+          Pass 9 answers every request on the control socket. A move of seven directories from an Account-Tree files window ended with <RT·code>the server closed the connection without a reply</RT·code>, saying nothing of why. The control socket's thread caught <RT·code>OSError</RT·code> and the errors of a malformed message, and the transfer caught <RT·code>OSError</RT·code>; any other exception ended the thread, which closed the connection, and its traceback went to the server's standard error alone. Now such an exception is answered with <RT·code>EIO</RT·code> and a message naming it, a transfer is undone and gives the result <RT·code>error</RT·code>, and the traceback is written to the server's log; see Control socket.
+        </p>
+        <p>
+          One such exception was found and fixed: a file whose modification time is past the year 2262, as a file with a damaged time can have, gave a count of nanoseconds that SQLite's integer cannot hold, and writing the plan to the storage record raised <RT·code>OverflowError</RT·code>. The record now keeps the time modulo 2<sup>64</sup>; see Storage record. A time within the range is kept as it was, so the records already on storages are read as before.
+        </p>
+        <p>
+          New tests: <RT·code>Control_0</RT·code>'s <RT·code>test_failure_answered_0</RT·code> and <RT·code>test_reply_unwritable_0</RT·code>, <RT·code>Transfer_0</RT·code>'s <RT·code>test_failure_unforeseen_0</RT·code> and <RT·code>test_time_far_0</RT·code>, and <RT·code>Transfer·Recovery_0</RT·code>'s <RT·code>test_time_far_0</RT·code>. Each fails on the code of pass 8. The pass mark is set to <RT·code>PASS = 9</RT·code>.
+        </p>
+      </RT·section>
+
+      <RT·section id="sec-pass-10">
+        <RT·name>Pass 10</RT·name>
+        <p>
+          Pass 10 adds the sanity checks: <RT·code>time_future</RT·code>, <RT·code>time_early</RT·code>, <RT·code>name_encoding</RT·code> and <RT·code>name_control</RT·code>, which warn and do not refuse; see Sanity check. The plan keeps them in <RT·code>list_caution</RT·code>, the result gives them under <RT·code>warning</RT·code>, and the Observe gains <RT·code>time_now_ns</RT·code>. Account-Tree pass 71 shows them, in yellow in the files window and on a terminal. New tests: <RT·code>Transfer·Plan_3</RT·code>, and <RT·code>Transfer_0</RT·code>'s <RT·code>test_warning_0</RT·code>. The pass mark is set to <RT·code>PASS = 10</RT·code>.
         </p>
       </RT·section>
 

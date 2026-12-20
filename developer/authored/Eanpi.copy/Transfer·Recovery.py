@@ -392,7 +392,7 @@ def tree__check(context ,fd_root ,path_found ,side ,path_fact ,is__same_inode ,l
     if stat.S_ISDIR(st.st_mode): continue
     if stat.S_ISREG(st.st_mode) and st.st_size != fact.size:
       list_problem.append(f"{where} has changed size")
-    elif st.st_mtime_ns != fact.mtime_ns:
+    elif Record.time__record(st.st_mtime_ns) != fact.mtime_ns:
       list_problem.append(f"{where} has been changed")
 
 def verify(context ,state):

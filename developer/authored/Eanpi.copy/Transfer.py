@@ -37,7 +37,7 @@ and after each step of each placement. A hook raising Transfer·Recovery.Crash
 stops the transfer where it stands, leaving the records for recovery.
 """
 
-import os ,stat ,errno ,importlib
+import os ,stat ,errno ,importlib ,traceback
 
 import Kernel
 import Store
@@ -53,11 +53,12 @@ Cancelled = Recovery.Cancelled
 
 class Result:
 
-  def __init__(self ,outcome ,plan=None ,error=None ,message=""):
+  def __init__(self ,outcome ,plan=None ,error=None ,message="" ,trace=""):
     self.outcome = outcome          # done, refused, cancelled or error
     self.plan = plan
     self.error = error              # an errno name, for outcome error
     self.message = message
+    self.trace = trace              # the traceback of a failure in the server, for its log
 
   def record(self):
     """The result as the control socket gives it."""
@@ -73,8 +74,14 @@ class Result:
       r["link"] = [{"path": os.fsdecode(p) ,"text": os.fsdecode(t) ,"why": w} for p ,t ,w in plan.list_link] if self.outcome == "done" else []
       r["bit"] = [{"path": os.fsdecode(p) ,"bit": b} for p ,b in plan.list_bit] if self.outcome == "done" else []
       r["refusal"] = [x.record() for x in plan.list_refusal]
+      r["warning"] = [x.record() for x in plan.list_caution]
     return r
 
+
+def failure__message(e):
+  """Words for a failure in the server itself, one no check foresaw: the
+  exception's kind and text, and where the rest is."""
+  return f"the server failed: {type(e).__name__}: {e}; the server's log has the traceback"
 
 def hook__call(hook ,point):
   if hook is not None: hook(point)
@@ -310,6 +317,8 @@ def run(server ,request ,hook=None ,observe=None):
         raise
       except OSError as e:
         return Result("error" ,plan ,errno.errorcode.get(e.errno ,"EIO") ,str(e))
+      except Exception as e:
+        return Result("error" ,plan ,"EIO" ,failure__message(e) ,traceback.format_exc())
       finally:
         server.hold__end()
     finally:

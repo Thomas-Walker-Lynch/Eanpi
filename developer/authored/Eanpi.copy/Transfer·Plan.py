@@ -22,9 +22,14 @@ space of the destination, and whether the two stores share a file system,
 it reads through an Observe, a test argument of make: a test gives one that
 changes chosen values, to set up what an account cannot, such as an entry of
 another owner, a mount point, the immutable attribute or a full file system.
+
+Besides the checks that refuse it, the plan makes sanity checks, which warn
+and do not refuse: an entry of the group whose time or name looks damaged, as
+a copy from a phone or another system can leave one. The transfer carries
+such an entry as it is, and the warning names it, so a person can repair it.
 """
 
-import os ,stat ,errno ,re ,pwd
+import os ,stat ,errno ,re ,pwd ,time
 
 import Kernel
 import Store
@@ -38,6 +43,15 @@ REASON = (
   "attached" ,"not_found" ,"ownership" ,"permission" ,"link_outside" ,"special_file"
   ,"mount_point" ,"immutable" ,"collision" ,"space" ,"into_itself"
 )
+
+# the sanity checks, which warn and do not refuse
+WARNING = ("time_future" ,"time_early" ,"name_encoding" ,"name_control")
+# a modification time later than now by more than this is in the future
+NS__TIME_FUTURE_MARGIN = 24 * 3600 * 1_000_000_000
+# a modification time before 1980-01-01 is early: the start of the FAT file
+# system's clock, earlier than any file a phone or a camera makes, and near
+# the zero a time takes when a copy did not keep it or a clock was not set
+NS__TIME_EARLIEST = 315_532_800 * 1_000_000_000
 
 PERMISSION_READ = 4
 PERMISSION_WRITE = 2
@@ -70,6 +84,11 @@ class Observe:
   def statvfs(self ,fd ,path):
     """The statvfs of the file system holding the directory fd, at path."""
     return os.statvfs(fd)
+
+  def time_now_ns(self):
+    """The time now, in nanoseconds, that the sanity check of a file's time
+    compares with."""
+    return time.time_ns()
 
   def process(self ,tid ,uid):
     """Words naming the process the thread tid belongs to, for a refusal:
@@ -150,6 +169,48 @@ class Request:
   @staticmethod
   def from_record(r):
     return Request(r["id"] ,r["operation"] ,r["source"] ,r["item"] ,r["destination"] ,r["path_destination"] ,r["collision"] ,r["merge"])
+
+
+def time__text(ns):
+  """A time in nanoseconds as a person reads it, in UTC: the date and time,
+  or a count of seconds when the date is past what the C library can give."""
+  second = ns // 1_000_000_000
+  try:
+    return time.strftime("UTC %Y-%m-%d %H:%M:%S" ,time.gmtime(second))
+  except (OverflowError ,OSError ,ValueError):
+    return f"{second} seconds from UTC 1970-01-01"
+
+class Caution:
+  """A sanity check's warning on an entry: reason, one of WARNING, and a
+  detail for a person. It does not refuse the transfer."""
+  def __init__(self ,reason ,entry ,detail=""):
+    self.reason = reason
+    self.entry = entry
+    self.detail = detail
+
+  def record(self):
+    return {"reason": self.reason ,"entry": os.fsdecode(self.entry) ,"detail": self.detail}
+
+def name__caution_list(path):
+  """The warnings on the last name of path: not UTF-8, or holding a control
+  character, as (reason ,detail) pairs."""
+  name = path.rsplit(b"/" ,1)[-1]
+  result = []
+  try:
+    name.decode("utf-8")
+  except UnicodeDecodeError:
+    result.append(("name_encoding" ,f"the name is not UTF-8: {name!r}"))
+  if any(b < 0x20 or b == 0x7f for b in name):
+    result.append(("name_control" ,f"the name holds a control character: {name!r}"))
+  return result
+
+def time__caution(ns ,ns_now):
+  """The warning on a modification time, as (reason ,detail), or None."""
+  if ns > ns_now + NS__TIME_FUTURE_MARGIN:
+    return ("time_future" ,f"modified {time__text(ns)}, in the future")
+  if ns < NS__TIME_EARLIEST:
+    return ("time_early" ,f"modified {time__text(ns)}, before 1980: a time a copy did not keep, or a clock not set")
+  return None
 
 
 class Refusal:
@@ -242,6 +303,7 @@ class Plan:
     self.list_link = []                 # (destination path ,text ,why) of links reported
     self.list_bit = []                  # (destination path ,bit) of bits cleared
     self.list_refusal = []
+    self.list_caution = []              # the sanity checks' warnings, which do not refuse
     self.list_entry_source = []         # (path ,key) of the closure in the source store
     self.list_entry_destination = []    # (path ,key) of the closure in the destination store
     self.list_fact = []                 # a Fact for each entry of the closure, on both sides
@@ -354,6 +416,7 @@ class Maker:
     self.request = request
     self.dict_attached = dict_attached
     self.observe = observe
+    self.ns_now = observe.time_now_ns()
     self.plan = Plan(request)
     self.plan.store_source = mount_source.store
     self.plan.store_destination = mount_destination.store
@@ -367,6 +430,16 @@ class Maker:
 
   def refuse(self ,reason ,entry ,detail=""):
     self.plan.list_refusal.append(Refusal(reason ,entry ,detail))
+
+  def caution(self ,reason ,entry ,detail=""):
+    self.plan.list_caution.append(Caution(reason ,entry ,detail))
+
+  def sanity__check(self ,e):
+    """Warns of an entry of the group whose time or name looks damaged."""
+    for reason ,detail in name__caution_list(e.path):
+      self.caution(reason ,e.path ,detail)
+    found = time__caution(e.st.st_mtime_ns ,self.ns_now)
+    if found is not None: self.caution(found[0] ,e.path ,found[1])
 
   # the source side
 
@@ -388,6 +461,7 @@ class Maker:
         self.refuse("mount_point" ,e.path)
       if e.sx.is__immutable() or e.sx.is__append_only():
         self.refuse("immutable" ,e.path ,"immutable" if e.sx.is__immutable() else "append-only")
+      self.sanity__check(e)
     return list_entry
 
   def link__check(self):

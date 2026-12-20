@@ -12,6 +12,9 @@ accepts a connection from root alone, by SO_PEERCRED. Each message is one
 JSON object on one line, and each request has one reply. A reply has a
 status: ok, or for a transfer its outcome (done, refused or cancelled); or
 error, with error naming the errno or the reason, and message for a person.
+A failure in the server that no check foresaw is answered too, as error EIO
+with a message naming the exception, and its traceback goes to the server's
+log; the connection is never closed without a reply.
 
   version    the server's version
   status     the mounts, the transfer running and the requests it holds, each
@@ -25,7 +28,8 @@ error, with error naming the errno or the reason, and message for a person.
   unmount    target
   transfer   id, operation, source (a mount point), item (a list of paths),
              destination [mount point ,path], collision, and merge when
-             collision is merge; the reply comes when the transfer is over
+             collision is merge; the reply comes when the transfer is over,
+             and carries the sanity checks' warnings, whatever the outcome
   cancel     id, of the transfer running
   storage_leaving  storage, and cancel true to undo a transfer involving it;
              ends the storage's mounts, before an unplug
@@ -36,7 +40,7 @@ error, with error naming the errno or the reason, and message for a person.
   stop       end every mount and exit; refused while a transfer runs
 """
 
-import os ,sys ,stat ,errno ,json ,socket ,struct ,threading
+import os ,sys ,stat ,errno ,json ,socket ,struct ,threading ,traceback
 
 FILEPA_SOCKET_DEFAULT = "/run/Eanpi/control.sock"
 SIZE_LINE_MAX = 16 * 1024 * 1024
@@ -99,6 +103,18 @@ def message__answer(server ,message):
     return reply__error(errno__name(e) ,str(e))
   except (KeyError ,ValueError ,TypeError ,IndexError ,AttributeError) as e:
     return reply__error("EINVAL" ,f"malformed message: {type(e).__name__}: {e}")
+  except Exception as e:
+    reply = reply__error("EIO" ,Transfer.failure__message(e))
+    reply["trace"] = traceback.format_exc()
+    return reply
+
+def reply__text(reply):
+  """A reply as the line sent: one JSON object. A reply that cannot be
+  written as JSON is replaced by an error saying so."""
+  try:
+    return json.dumps(reply) + "\n"
+  except (TypeError ,ValueError) as e:
+    return json.dumps(reply__error("EIO" ,f"the server failed to write its reply: {type(e).__name__}: {e}")) + "\n"
 
 
 class ControlServer:
@@ -163,7 +179,8 @@ class ControlServer:
           reply = reply__error("EINVAL" ,f"not a JSON object: {e}")
         else:
           reply = message__answer(self.server ,message)
-        connection.sendall((json.dumps(reply) + "\n").encode())
+          for line in reply.pop("trace" ,"").splitlines(): self.server.out("trace" ,line)
+        connection.sendall(reply__text(reply).encode())
     except OSError:
       pass
     finally:
